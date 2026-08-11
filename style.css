@@ -933,7 +933,6 @@ footer {
 
 }
 
-
 /* =========================
    スマホ：選手名の折り返し修正
 ========================= */
@@ -945,4 +944,191 @@ footer {
     flex-shrink: 1;
     font-size: 22px;
     font-weight: bold;
+}
+
+/* =========================
+   選手カード
+========================= */
+
+.player-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+
+    width: 100%;
+    box-sizing: border-box;
+
+    padding: 20px;
+
+    margin-bottom: 16px;
+
+    background: #ffffff;
+
+    border: 1px solid #e5e5e5;
+    border-radius: 18px;
+
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.06);
+
+    cursor: pointer;
+}
+
+
+/* =========================
+   選手アイコン
+========================= */
+
+.player-icon {
+    flex-shrink: 0;
+
+    width: 52px;
+    height: 52px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    border-radius: 50%;
+
+    background: #f3f3f3;
+
+    font-size: 28px;
+}
+
+
+/* =========================
+   選手情報
+========================= */
+
+.player-info {
+    flex: 1;
+    min-width: 0;
+
+    display: flex;
+    flex-direction: column;
+
+    gap: 5px;
+}
+
+
+/* =========================
+   選手名
+========================= */
+
+.player-name {
+    display: block;
+
+    font-size: 24px;
+    font-weight: bold;
+
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    word-break: normal;
+    overflow-wrap: normal;
+}
+
+
+/* =========================
+   学年
+========================= */
+
+.player-grade {
+    font-size: 16px;
+    color: #777;
+}
+
+
+/* =========================
+   参加回数
+========================= */
+
+.player-participation {
+    font-size: 16px;
+    color: #777;
+}
+
+.player-participation b {
+    color: #222;
+    font-size: 18px;
+}
+
+
+/* =========================
+   削除ボタン
+========================= */
+
+.player-delete-button {
+    flex-shrink: 0;
+
+    width: 44px;
+    height: 44px;
+
+    border: none;
+    background: transparent;
+
+    font-size: 24px;
+
+    cursor: pointer;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+
+/* =========================
+   スマホ
+========================= */
+
+@media (max-width: 600px) {
+
+    .player-card {
+        padding: 18px 14px;
+
+        gap: 12px;
+
+        border-radius: 16px;
+    }
+
+
+    .player-icon {
+        width: 46px;
+        height: 46px;
+
+        font-size: 24px;
+    }
+
+
+    .player-name {
+        font-size: 22px;
+
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+
+    .player-grade {
+        font-size: 15px;
+    }
+
+
+    .player-participation {
+        font-size: 15px;
+    }
+
+
+    .player-participation b {
+        font-size: 17px;
+    }
+
+
+    .player-delete-button {
+        width: 40px;
+        height: 40px;
+
+        font-size: 22px;
+    }
+
 }
