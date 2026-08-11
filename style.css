@@ -932,3 +932,17 @@ footer {
     font-size: 22px;
 
 }
+
+
+/* =========================
+   スマホ：選手名の折り返し修正
+========================= */
+
+.player-name {
+    white-space: nowrap;
+    word-break: normal;
+    overflow-wrap: normal;
+    flex-shrink: 1;
+    font-size: 22px;
+    font-weight: bold;
+}
