@@ -1078,57 +1078,206 @@ footer {
 
 
 /* =========================
+   選手一覧・スマホ対応
+========================= */
+
+.player-card {
+    display: flex;
+    align-items: center;
+
+    width: 100%;
+    min-width: 0;
+
+    padding: 16px;
+    margin-bottom: 12px;
+
+    border: 1px solid #e5e5e5;
+    border-radius: 14px;
+
+    background: #fff;
+
+    box-sizing: border-box;
+
+    cursor: pointer;
+}
+
+
+/* 選手アイコン */
+
+.player-icon {
+    flex: 0 0 46px;
+
+    width: 46px;
+    height: 46px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    margin-right: 12px;
+
+    border-radius: 50%;
+
+    background: #f3f3f3;
+
+    font-size: 24px;
+}
+
+
+/* 選手情報 */
+
+.player-info {
+    flex: 1 1 auto;
+
+    width: auto;
+    min-width: 0;
+
+    overflow: hidden;
+}
+
+
+/* 選手名 */
+
+.player-info .player-name {
+    display: block;
+
+    width: 100%;
+
+    margin: 0;
+
+    font-size: 22px;
+    font-weight: bold;
+
+    line-height: 1.4;
+
+    white-space: nowrap;
+
+    overflow: hidden;
+
+    text-overflow: ellipsis;
+
+    word-break: keep-all;
+
+    overflow-wrap: normal;
+}
+
+
+/* 学年 */
+
+.player-info .player-grade {
+    display: block;
+
+    margin-top: 3px;
+
+    font-size: 14px;
+
+    color: #777;
+
+    white-space: nowrap;
+}
+
+
+/* 参加回数 */
+
+.player-info .player-participation {
+    display: block;
+
+    margin-top: 3px;
+
+    font-size: 14px;
+
+    color: #777;
+
+    white-space: nowrap;
+}
+
+
+.player-info .player-participation b {
+    color: #222;
+
+    font-size: 16px;
+}
+
+
+/* 削除ボタン */
+
+.player-delete-button {
+    flex: 0 0 42px;
+
+    width: 42px;
+    height: 42px;
+
+    margin-left: 8px;
+
+    padding: 0;
+
+    border: none;
+
+    background: transparent;
+
+    font-size: 22px;
+
+    cursor: pointer;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+
+/* =========================
    スマホ
 ========================= */
 
 @media (max-width: 600px) {
 
     .player-card {
-        padding: 18px 14px;
+        padding: 14px 12px;
 
-        gap: 12px;
-
-        border-radius: 16px;
+        margin-bottom: 10px;
     }
 
 
     .player-icon {
-        width: 46px;
-        height: 46px;
+        flex: 0 0 44px;
 
-        font-size: 24px;
+        width: 44px;
+        height: 44px;
+
+        margin-right: 10px;
+
+        font-size: 23px;
     }
 
 
-    .player-name {
-        font-size: 22px;
+    .player-info .player-name {
+        font-size: 21px;
 
         white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        word-break: keep-all;
+        overflow-wrap: normal;
     }
 
 
-    .player-grade {
-        font-size: 15px;
+    .player-info .player-grade {
+        font-size: 14px;
     }
 
 
-    .player-participation {
-        font-size: 15px;
-    }
-
-
-    .player-participation b {
-        font-size: 17px;
+    .player-info .player-participation {
+        font-size: 14px;
     }
 
 
     .player-delete-button {
+        flex: 0 0 40px;
+
         width: 40px;
         height: 40px;
 
-        font-size: 22px;
+        margin-left: 5px;
+
+        font-size: 21px;
     }
 
 }
