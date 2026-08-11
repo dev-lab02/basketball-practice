@@ -224,10 +224,6 @@ function displayPlayers() {
                 "player-card";
 
 
-            card.style.cursor =
-                "pointer";
-
-
             // カードを押したら詳細へ
             card.onclick =
                 function() {
@@ -238,6 +234,10 @@ function displayPlayers() {
 
                 };
 
+
+            // ----------------------------
+            // カード内容
+            // ----------------------------
 
             card.innerHTML = `
 
@@ -250,21 +250,21 @@ function displayPlayers() {
 
                 <div class="player-info">
 
-                    <strong>
+                    <strong class="player-name">
 
                         ${player.name}
 
                     </strong>
 
 
-                    <small>
+                    <small class="player-grade">
 
                         ${player.grade}
 
                     </small>
 
 
-                    <small>
+                    <small class="player-participation">
 
                         参加回数：
 
@@ -277,24 +277,9 @@ function displayPlayers() {
                 </div>
 
 
-                <span
-                    class="player-arrow"
-                >
-
-                    　　　　　　　　　　　　　
-
-                </span>
-
-
                 <button
+                    class="player-delete-button"
                     onclick="event.stopPropagation(); deletePlayer(${player.id})"
-                    style="
-                        margin-left:8px;
-                        border:none;
-                        background:none;
-                        font-size:20px;
-                        cursor:pointer;
-                    "
                 >
 
                     🗑️
