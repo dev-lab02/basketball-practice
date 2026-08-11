@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>練習メニュー</title>
+
+    <link
+        rel="stylesheet"
+        href="style.css"
+    >
+
+</head>
+
+
+<body>
+
+<div class="app">
+
+
+    <!-- ヘッダー -->
+
+    <header>
+
+        <h1>🏀 練習記録</h1>
+
+        <p>
+            練習メニュー管理
+        </p>
+
+    </header>
+
+
+    <main>
+
+
+        <!-- ページタイトル -->
+
+        <section class="page-title">
+
+            <h2>
+                🏀 練習メニュー
+            </h2>
+
+            <p>
+                練習で使用するメニューを管理します
+            </p>
+
+        </section>
+
+
+        <!-- メニュー追加 -->
+
+        <section class="player-form">
+
+            <h3>
+                練習メニューを追加
+            </h3>
+
+
+            <label for="menuName">
+
+                メニュー名
+
+            </label>
+
+
+            <input
+                type="text"
+                id="menuName"
+                placeholder="例：左手ドリブル"
+            >
+
+
+            <button
+                class="add-button"
+                onclick="addPracticeMenu()"
+            >
+
+                ＋ メニューを追加
+
+            </button>
+
+        </section>
+
+
+        <!-- 固定メニュー -->
+
+        <section class="menu-management-section">
+
+            <h3 class="list-title">
+
+                🔒 固定メニュー
+
+            </h3>
+
+
+            <div id="fixedMenuList">
+
+                <!-- JavaScriptで表示 -->
+
+            </div>
+
+        </section>
+
+
+        <!-- 自作メニュー -->
+
+        <section class="menu-management-section">
+
+            <h3 class="list-title">
+
+                ✏️ 自作メニュー
+
+            </h3>
+
+
+            <div id="customMenuList">
+
+                <!-- JavaScriptで表示 -->
+
+            </div>
+
+        </section>
+
+
+        <!-- ホーム -->
+
+        <button
+            class="back-button"
+            onclick="goHome()"
+        >
+
+            ← ホームに戻る
+
+        </button>
+
+
+    </main>
+
+
+    <footer>
+
+        <p>
+            Basketball Practice Record
+        </p>
+
+    </footer>
+
+
+</div>
+
+
+<script src="script.js"></script>
+
+
+<script>
+
+    loadMenuManagement();
+
+</script>
+
+
+</body>
+
+</html>

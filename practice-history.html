@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>練習履歴</title>
+
+    <link
+        rel="stylesheet"
+        href="style.css"
+    >
+
+</head>
+
+
+<body>
+
+<div class="app">
+
+
+    <!-- ヘッダー -->
+
+    <header>
+
+        <h1>🏀 練習記録</h1>
+
+        <p>
+            練習履歴
+        </p>
+
+    </header>
+
+
+
+    <main>
+
+
+        <!-- ページタイトル -->
+
+        <section class="page-title">
+
+            <h2>
+                📅 練習履歴
+            </h2>
+
+            <p>
+                過去の練習記録を確認できます
+            </p>
+
+        </section>
+
+
+
+        <!-- 練習履歴 -->
+
+        <section>
+
+            <div id="practiceHistory">
+
+                <!-- JavaScriptで表示 -->
+
+            </div>
+
+        </section>
+
+
+
+        <!-- ホームに戻る -->
+
+        <button
+            class="back-button"
+            onclick="goHome()"
+        >
+
+            ← ホームに戻る
+
+        </button>
+
+
+    </main>
+
+
+
+    <footer>
+
+        <p>
+            Basketball Practice Record
+        </p>
+
+    </footer>
+
+
+</div>
+
+
+
+<script
+    src="script.js"
+></script>
+
+
+<script>
+
+    loadPracticeHistory();
+
+</script>
+
+
+</body>
+
+</html>

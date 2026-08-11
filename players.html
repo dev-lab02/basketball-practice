@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>選手一覧</title>
+
+    <link
+        rel="stylesheet"
+        href="style.css"
+    >
+
+</head>
+
+
+<body>
+
+<div class="app">
+
+
+    <!-- ヘッダー -->
+
+    <header>
+
+        <h1>🏀 練習記録</h1>
+
+        <p>
+            選手管理
+        </p>
+
+    </header>
+
+
+    <main>
+
+
+        <!-- ページタイトル -->
+
+        <section class="page-title">
+
+            <h2>
+                👥 選手一覧
+            </h2>
+
+            <p>
+                選手情報・参加回数を確認
+            </p>
+
+        </section>
+
+
+        <!-- 選手登録 -->
+
+        <section class="player-form">
+
+            <h3>
+                選手を追加
+            </h3>
+
+
+            <label for="playerName">
+                名前
+            </label>
+
+            <input
+                type="text"
+                id="playerName"
+                placeholder="例：田中 太郎"
+            >
+
+
+            <label for="playerGrade">
+                学年
+            </label>
+
+            <select id="playerGrade">
+
+                <option value="">
+                    選択してください
+                </option>
+
+                <option value="小学1年">
+                    小学1年
+                </option>
+
+                <option value="小学2年">
+                    小学2年
+                </option>
+
+                <option value="小学3年">
+                    小学3年
+                </option>
+
+                <option value="小学4年">
+                    小学4年
+                </option>
+
+                <option value="小学5年">
+                    小学5年
+                </option>
+
+                <option value="小学6年">
+                    小学6年
+                </option>
+
+                <option value="中学1年">
+                    中学1年
+                </option>
+
+                <option value="中学2年">
+                    中学2年
+                </option>
+
+                <option value="中学3年">
+                    中学3年
+                </option>
+
+            </select>
+
+
+            <button
+                class="add-button"
+                onclick="addPlayer()"
+            >
+
+                ＋ 選手を登録
+
+            </button>
+
+        </section>
+
+
+        <!-- 登録選手 -->
+
+        <section>
+
+            <h3 class="list-title">
+                登録選手
+            </h3>
+
+
+            <div id="playerList">
+
+                <!-- JavaScriptで表示 -->
+
+            </div>
+
+        </section>
+
+
+        <!-- ホーム -->
+
+        <button
+            class="back-button"
+            onclick="goHome()"
+        >
+
+            ← ホームに戻る
+
+        </button>
+
+
+    </main>
+
+
+    <footer>
+
+        <p>
+            Basketball Practice Record
+        </p>
+
+    </footer>
+
+
+</div>
+
+
+<script src="script.js"></script>
+
+
+<script>
+
+    displayPlayers();
+
+</script>
+
+
+</body>
+
+</html>

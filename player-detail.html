@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>選手詳細</title>
+
+    <link
+        rel="stylesheet"
+        href="style.css"
+    >
+
+</head>
+
+
+<body>
+
+<div class="app">
+
+
+    <!-- ヘッダー -->
+
+    <header>
+
+        <h1>🏀 練習記録</h1>
+
+        <p>
+            選手詳細
+        </p>
+
+    </header>
+
+
+    <main>
+
+
+        <!-- 戻る -->
+
+        <button
+            class="detail-back-button"
+            onclick="window.location.href='players.html'"
+        >
+
+            ← 選手一覧に戻る
+
+        </button>
+
+
+        <!-- 選手情報 -->
+
+        <section
+            id="playerDetail"
+            class="player-detail"
+        >
+
+            <!-- JavaScriptで表示 -->
+
+        </section>
+
+
+        <!-- 課題 -->
+
+        <section class="task-section">
+
+            <h2>
+                🎯 現在の課題
+            </h2>
+
+
+            <!-- 課題追加 -->
+
+            <div class="task-form">
+
+                <input
+                    type="text"
+                    id="taskInput"
+                    placeholder="例：左手ドリブルを強化"
+                >
+
+
+                <button
+                    onclick="addTask()"
+                    class="task-add-button"
+                >
+
+                    ＋ 課題を追加
+
+                </button>
+
+            </div>
+
+
+            <!-- 課題一覧 -->
+
+            <div id="taskList">
+
+                <!-- JavaScriptで表示 -->
+
+            </div>
+
+        </section>
+
+
+        <!-- 最近の練習 -->
+
+        <section class="recent-practice-section">
+
+            <h2>
+                📅 最近の練習
+            </h2>
+
+
+            <div id="recentPracticeList">
+
+                <!-- JavaScriptで表示 -->
+
+            </div>
+
+        </section>
+
+
+    </main>
+
+
+    <footer>
+
+        <p>
+            Basketball Practice Record
+        </p>
+
+    </footer>
+
+
+</div>
+
+
+<script src="script.js"></script>
+
+
+<script>
+
+    loadPlayerDetail();
+
+</script>
+
+
+</body>
+
+</html>

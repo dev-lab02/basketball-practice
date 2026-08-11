@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+
+    <!-- スマホ表示用 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>練習記録</title>
+
+    <!-- 共通CSS -->
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<div class="app">
+
+    <!-- ヘッダー -->
+    <header>
+        <h1>🏀 練習記録</h1>
+        <p>今日の練習を登録</p>
+    </header>
+
+
+    <main>
+
+        <!-- 練習日 -->
+        <section class="practice-section">
+
+            <h2>📅 練習日</h2>
+
+            <input
+                type="date"
+                id="practiceDate"
+            >
+
+        </section>
+
+
+        <!-- 練習メニュー -->
+        <section class="practice-section">
+
+            <h2>🏀 練習メニュー</h2>
+
+            <div 
+                class="menu-grid"
+                id="practiceMenuList"
+            >
+            <!-- JavaScriptでメニューを表示 -->
+            </div>
+
+        </section>
+
+
+        <!-- 参加メンバー -->
+        <section class="practice-section">
+
+            <h2>👥 参加メンバー</h2>
+
+            <div id="practicePlayerList">
+
+                <!-- JavaScriptで選手を表示 -->
+
+            </div>
+
+        </section>
+
+
+        <!-- 保存 -->
+        <button
+            class="save-button"
+            onclick="savePractice()"
+        >
+            💾 練習記録を保存
+        </button>
+
+
+        <!-- ホーム -->
+        <button
+            class="back-button"
+            onclick="goHome()"
+        >
+            ← ホームに戻る
+        </button>
+
+    </main>
+
+
+    <footer>
+        <p>Basketball Practice Record</p>
+    </footer>
+
+</div>
+
+
+<!-- JavaScript -->
+<script src="script.js"></script>
+
+<script>
+    loadPracticeMenus();
+
+    // 練習記録画面を開いたときに実行
+    loadPracticePage();
+</script>
+
+</body>
+
+</html>
