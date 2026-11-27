@@ -29,18 +29,21 @@ function transact(mode, action) {
 }
 
 async function persist(clip) {
+  if (clip.transient) return true;
   try {
     await transact('readwrite', store => store.put(clip));
+    clip.saved = true;
     return true;
   } catch {
-    announce('端末に保存できませんでした。この画面の表示中は使えます。空き容量やブラウザの設定を確認してください。');
+    if (!clip.saved) clip.transient = true;
+    announce('端末に保存できませんでした。空き容量やブラウザの設定を確認してください。この画面を開いている間は分析できます。');
     return false;
   }
 }
 
-async function add(blob, name, demo = false) {
+async function add(blob, name, demo = false, transient = false) {
   const clip = {id:crypto.randomUUID?.() ?? Date.now()+'-'+Math.random(), name, blob, demo,
-    created:Date.now(), rim:demo ? [{x:508,y:194},{x:572,y:194}] : [], points:[]};
+    created:Date.now(), transient, rim:demo ? [{x:508,y:194},{x:572,y:194}] : [], points:[]};
   if (demo) clip.seed = {x:120,y:270,t:0};
   clips.set(clip.id,clip);
   await persist(clip);
@@ -49,7 +52,7 @@ async function add(blob, name, demo = false) {
 
 function lock(value = true) {
   busy = value;
-  for (const id of ['demo','files','play','back','time','forward','override']) $(id).disabled = value;
+  for (const id of ['demo','files','transient','play','back','time','forward','override','view','timestamp']) $(id).disabled = value;
   render();
 }
 
@@ -59,7 +62,8 @@ async function addFiles(files) {
   announce('');
   let last;
   try {
-    for (const file of files) last = await add(file, file.name);
+    const transient = $('transient').checked;
+    for (const file of files) last = await add(file, file.name, false, transient);
     if (last) select(last);
   } finally { lock(false); }
 }
@@ -92,6 +96,7 @@ function select(clip) {
   video.src = url;
   $('time').value = 0;
   $('clock').value = '0.00 秒';
+  $('timestamp').value = '';
   render();
 }
 
@@ -113,8 +118,11 @@ function render() {
     !current?.seed ? 'ボールを放した直後のフレームでボールを指定します。' :
     'リングとボールの指定が完了しました。';
   const result = current?.result;
+  const projected = current?.view === 'oblique';
+  $('view').value = current?.view ?? 'side';
+  $('angle').parentElement.firstElementChild.textContent = projected ? '映像上の角度' : '入射角';
   $('angle').textContent = result?.angle != null ? result.angle.toFixed(1)+'°' : '—';
-  $('outcome').textContent = current?.override || result?.outcome || '—';
+  $('outcome').textContent = current?.override || (result && projected ? '判定保留' : result?.outcome) || '—';
   $('height').textContent = result ? result.height.toFixed(2)+' 倍' : '—';
   $('resultNote').textContent = result ? `${result.points} 点から推定。高さはリング面から頂点までの距離をリング幅で割った値です。` :
     '入射角はリングの水平面と下降中の軌道がなす角です。';
@@ -129,7 +137,7 @@ function render() {
     row.className = 'row';
     const open = document.createElement('button');
     open.className = 'button clip'+(clip === current ? ' selected' : '');
-    open.textContent = (clip.result ? '✓ ' : '')+clip.name;
+    open.textContent = (clip.result ? '✓ ' : '')+clip.name+(clip.transient ? '（一時）' : '');
     open.title = clip.name;
     open.disabled = busy;
     open.onclick = () => select(clip);
@@ -142,7 +150,7 @@ function render() {
       if (!confirm(clip.name+'を端末から削除しますか？')) return;
       lock();
       try {
-        if (database) await transact('readwrite',store => store.delete(clip.id));
+        if (database && !clip.transient) await transact('readwrite',store => store.delete(clip.id));
         clips.delete(clip.id);
         if (clip === current) {
           video.pause();
@@ -196,6 +204,13 @@ function drawOverlay() {
   }
 }
 
+$('view').onchange = async event => {
+  if (!current) return;
+  current.view = event.target.value;
+  render();
+  await persist(current);
+};
+
 function setMode(next) {
   video.pause();
   mode = next;
@@ -223,6 +238,41 @@ overlay.onclick = async event => {
   const rect = overlay.getBoundingClientRect();
   const point = {x:(event.clientX-rect.left)/rect.width*overlay.width,
     y:(event.clientY-rect.top)/rect.height*overlay.height,t:video.currentTime};
+  if (mode === 'manual') {
+    await applyMark(point);
+    return;
+  }
+  const zoom = $('zoom'), dialog = $('markDialog');
+  const side = overlay.width * .12, startX = point.x - side / 2, startY = point.y - side / 2;
+  const ctx = zoom.getContext('2d');
+  $('markTitle').textContent = mode === 'seed' ? 'ボール中心を微調整' : 'リングの内縁を微調整';
+  function preview() {
+    ctx.fillStyle = '#101410';
+    ctx.fillRect(0,0,zoom.width,zoom.height);
+    ctx.drawImage(video,startX,startY,side,side,0,0,zoom.width,zoom.height);
+    const x = (point.x-startX)/side*zoom.width, y = (point.y-startY)/side*zoom.height;
+    ctx.strokeStyle = '#c9fa73';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x-10,y); ctx.lineTo(x+10,y);
+    ctx.moveTo(x,y-10); ctx.lineTo(x,y+10);
+    ctx.stroke();
+  }
+  zoom.onclick = event => {
+    const rect = zoom.getBoundingClientRect();
+    point.x = Math.min(overlay.width-1,Math.max(0,startX+(event.clientX-rect.left)/rect.width*side));
+    point.y = Math.min(overlay.height-1,Math.max(0,startY+(event.clientY-rect.top)/rect.height*side));
+    preview();
+  };
+  dialog.returnValue = '';
+  dialog.onclose = () => {
+    if (dialog.returnValue === 'confirm') applyMark(point);
+  };
+  preview();
+  dialog.showModal();
+};
+
+async function applyMark(point) {
   if (mode === 'ring-left') {
     current.rim = [point];
     current.result = current.override = undefined;
@@ -243,7 +293,7 @@ overlay.onclick = async event => {
   announce('');
   render();
   await persist(current);
-};
+}
 
 $('override').onchange = async event => {
   current.override = event.target.value;
@@ -255,7 +305,7 @@ video.onloadeddata = () => {
   $('time').max = video.duration;
   render();
 };
-video.onerror = () => { announce('この動画を再生できません。H.264 の MP4 をお試しください。'); render(); };
+video.onerror = () => { announce('このブラウザでは動画を読み取れませんでした。端末に動画の実体があることを確認し、H.264 の MP4 でお試しください。'); render(); };
 video.ontimeupdate = () => {
   if (busy) return;
   $('time').value = video.currentTime;
@@ -274,6 +324,21 @@ $('time').oninput = event => {
   clearTimeout(seekTimer);
   seekTimer = setTimeout(() => { video.currentTime = time; },45);
 };
+$('jump').onsubmit = event => {
+  event.preventDefault();
+  if (busy || !Number.isFinite(video.duration)) return;
+  const value = $('timestamp').value.trim();
+  const parts = value.split(':').map(Number);
+  const seconds = parts.length === 1 ? parts[0] : parts[0]*60+parts[1];
+  if (!/^\d+(?::[0-5]?\d)?(?:\.\d+)?$/.test(value) || seconds >= video.duration) {
+    announce('動画の長さに収まる時刻を入力してください。例 12:35 または 755');
+    return;
+  }
+  announce('');
+  clearTimeout(seekTimer);
+  video.pause();
+  video.currentTime = seconds;
+};
 function step(delta) {
   clearTimeout(seekTimer);
   video.pause();
@@ -286,7 +351,7 @@ new ResizeObserver(drawOverlay).observe(stage);
 function seek(time) {
   if (Math.abs(video.currentTime-time) < .001 && !video.seeking) return Promise.resolve();
   return new Promise((resolve,reject) => {
-    const timer = setTimeout(() => finish(false),3500);
+    const timer = setTimeout(() => finish(false),8000);
     function finish(ok) {
       clearTimeout(timer);
       video.removeEventListener('seeked', done);
@@ -328,7 +393,7 @@ async function track(clip) {
   const rimY = (clip.rim[0].y+clip.rim[1].y)/2*scale;
   const points = [{x:xs,y:ys,t:t0}];
   let radius = Math.max(2.5,rimWidth*.24);
-  let gaps = 0, minY = ys;
+  let gaps = 0, minY = ys, lastPixels = sample;
   const step = 1/24;
   for (let frame = 1; frame <= 96; frame++) {
     const t = t0+frame*step;
@@ -342,9 +407,16 @@ async function track(clip) {
     const range = Math.max(w*.09,radius*4)*(1+gaps*.2);
     const bounds = {left:Math.max(0,Math.floor(px-range)),top:Math.max(0,Math.floor(py-range)),
       right:Math.min(w-1,Math.ceil(px+range)),bottom:Math.min(h-1,Math.ceil(py+range))};
-    const ranked = ShotAnalysis.candidates(pixels(),w,h,bounds,color)
+    const nextPixels = pixels();
+    const previousPixels = lastPixels;
+    lastPixels = nextPixels;
+    const ranked = ShotAnalysis.candidates(nextPixels,w,h,bounds,color)
       .filter(p => p.radius > radius*.47 && p.radius < radius*1.85)
-      .map(p => ({...p, cost:Math.hypot(p.x-px,p.y-py)+Math.abs(p.radius-radius)*3}))
+      .map(p => {
+        const movement = ShotAnalysis.motion(nextPixels,previousPixels,w,h,p);
+        return {...p, cost:Math.hypot(p.x-px,p.y-py)+Math.abs(p.radius-radius)*3
+          + Math.max(0,20-movement)*.85};
+      })
       .sort((a,b) => a.cost-b.cost);
     const best = ranked[0];
     if (!best || best.cost > range*.89) {
@@ -441,12 +513,12 @@ function drawChart() {
 }
 
 $('export').onclick = () => {
-  const rows = [['動画','入射角（度）','判定','アーチ高（リング幅比）','追跡点数']];
+  const rows = [['動画','角度（度）','撮影方向','判定','アーチ高（リング幅比）','追跡点数']];
   for (const clip of clips.values()) {
     const r = clip.result;
     if (!r) continue;
     const name = /^[\s]*[=+\-@]/.test(clip.name) ? "'"+clip.name : clip.name;
-    rows.push([name,r.angle?.toFixed(2) ?? '',clip.override || r.outcome,r.height.toFixed(3),r.points]);
+    rows.push([name,r.angle?.toFixed(2) ?? '',clip.view === 'oblique' ? '斜め・正面・背面' : '真横に近い',clip.override || (clip.view === 'oblique' ? '判定保留' : r.outcome),r.height.toFixed(3),r.points]);
   }
   const csv = rows.map(row => row.map(value => '"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n');
   const address = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
@@ -462,7 +534,10 @@ new ResizeObserver(drawChart).observe($('chart'));
   lock();
   try {
     database = await openDatabase();
-    for (const clip of await transact('readonly',store => store.getAll())) clips.set(clip.id,clip);
+    for (const clip of await transact('readonly',store => store.getAll())) {
+      clip.saved = true;
+      clips.set(clip.id,clip);
+    }
     const latest = [...clips.values()].sort((a,b) => b.created-a.created)[0];
     if (latest) select(latest);
   } catch {

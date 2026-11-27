@@ -1,4 +1,4 @@
-const name = 'shot-arc-v1';
+const name = 'shot-arc-v2';
 const resources = ['./', './index.html', './style.css', './analysis.js', './app.js',
   './manifest.webmanifest', './assets/icon-192.png', './assets/icon-512.png', './assets/sample.mp4'];
 self.addEventListener('install', event => {

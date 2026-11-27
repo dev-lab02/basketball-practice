@@ -41,6 +41,23 @@ const ShotAnalysis = (() => {
     return found;
   }
 
+  function motion(next, previous, width, height, point) {
+    const offset = Math.max(1, Math.round(point.radius / 2));
+    let delta = 0, count = 0;
+    const centerX = Math.round(point.x), centerY = Math.round(point.y);
+    for (let y = centerY-offset; y <= centerY+offset; y += offset) {
+      for (let x = centerX-offset; x <= centerX+offset; x += offset) {
+        if (x < 0 || x >= width || y < 0 || y >= height) continue;
+        const i = 4*(y*width+x);
+        for (let channel = 0; channel < 3; channel++) {
+          delta += Math.abs(next[i+channel]-previous[i+channel]);
+        }
+        count += 3;
+      }
+    }
+    return count ? delta/count : 0;
+  }
+
   function fit(rows, values) {
     const n = rows[0].length;
     const matrix = Array.from({length:n}, (_, i) =>
@@ -102,6 +119,6 @@ const ShotAnalysis = (() => {
     return {angle,outcome,height:-(a+b*apex+c*apex*apex)/width,center,width,
       direction:Math.sign(x[1]),curve,points:sorted.length,error};
   }
-  return {candidates,measure};
+  return {candidates,measure,motion};
 })();
 if (typeof module !== 'undefined') module.exports = ShotAnalysis;

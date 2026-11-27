@@ -20,6 +20,7 @@
 <p>動画からボールのアーチ、リングへの入射角、シュートの成否を分析します。</p>
 <label class="button primary">＋ 動画を追加<input id="files" type="file" accept="video/*,.mov,.mp4,.webm" multiple></label>
 <button id="demo" class="button">サンプルで試す</button>
+<label class="import-mode"><input id="transient" type="checkbox"> 動画を保存せずに開く（長尺・大容量向け）</label>
 </section>
 <p id="notice" role="status" aria-live="polite" hidden></p>
 <div class="layout">
@@ -31,7 +32,9 @@
 <div class="transport">
 <button id="play" class="button">再生</button><button id="back" class="button" aria-label="前のフレームへ">−</button><input id="time" type="range" value="0" min="0" max="1" step=".001" aria-label="再生位置"><button id="forward" class="button" aria-label="次のフレームへ">＋</button><output id="clock">0.00 秒</output>
 </div>
+<form id="jump" class="jump"><label for="timestamp">移動先（分:秒 または秒）</label><input id="timestamp" type="text" placeholder="例 12:35" required autocomplete="off"><button class="button">移動</button></form>
 <div class="setup">
+<label for="view">撮影方向</label><select id="view"><option value="side">真横に近い</option><option value="oblique">斜め・正面・背面</option></select>
 <p id="guide" aria-live="polite"></p>
 <div class="actions"><button id="calibrate" class="button">リングを指定</button><button id="seed" class="button">ボールを指定</button><button id="run" class="button primary">自動分析</button><button id="manual" class="button">軌道を手動で入力</button></div>
 </div>
@@ -49,7 +52,13 @@
 <section class="panel compare"><div class="section-head"><h2>アーチを比較</h2><button id="export" class="button" disabled>CSV 保存</button></div>
 <p class="note">リング幅を 1 として軌道を重ねます。同じ位置・角度から撮影すると比較しやすくなります。</p>
 <canvas id="chart" width="900" height="300" aria-label="シュート軌道の比較グラフ" role="img"></canvas><div id="legend"></div></section>
-<details><summary>撮影と分析のコツ</summary><p>固定したカメラで真横から、ボールを放す位置からリング通過後まで撮影してください。1 本に 1 シュートが解析の目安です。リングは左右の内縁を同じ高さで指定します。ボールは手を離れた直後のフレームで指定してください。追跡が途切れるときは「軌道を手動で入力」で、上昇・頂点・下降を含めて異なる時刻のボール中心を 5 点以上入力できます。</p><p>角度と高さは映像上の推定値です。リングとボールが重なって見える場合など、成否は映像を見返して修正できます。動画と結果は端末のブラウザに保存されます。</p></details>
+<details><summary>撮影と分析のコツ</summary><p>固定したカメラで真横から、ボールを放す位置からリング通過後まで撮影してください。長い動画では、時刻を入力して分析したいシュートへ移動できます。自動追跡はボールを指定した時刻から最大 4 秒間です。リングは左右の内縁を指定します。斜め・正面・背面では映像上の軌道を表示し、成否の自動判定は保留します。ボールは手を離れた直後のフレームで指定してください。追跡が途切れるときは「軌道を手動で入力」で、上昇・頂点・下降を含めて異なる時刻のボール中心を 5 点以上入力できます。</p><p>角度と高さは映像上の推定値です。リングとボールが重なって見える場合など、成否は映像を見返して修正できます。動画と結果は端末のブラウザに保存されます。</p></details>
+<dialog id="markDialog" aria-labelledby="markTitle">
+<h2 id="markTitle">位置を微調整</h2>
+<p>拡大画像をタップして位置を調整できます。</p>
+<canvas id="zoom" width="300" height="300" aria-label="指定位置の拡大画像"></canvas>
+<form method="dialog" class="actions"><button class="button" value="cancel">キャンセル</button><button class="button primary" value="confirm">この位置を使う</button></form>
+</dialog>
 </main>
 <footer>シュート軌道ラボ</footer>
 </body>
