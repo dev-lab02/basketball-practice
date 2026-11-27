@@ -1,0 +1,107 @@
+'use strict';
+const ShotAnalysis = (() => {
+  function candidates(data, width, height, bounds, color) {
+    const {left, top, right, bottom} = bounds;
+    const mask = new Uint8Array(width * height);
+    const queue = new Int32Array(mask.length);
+    for (let y = top; y <= bottom; y++) {
+      for (let x = left; x <= right; x++) {
+        const i = y * width + x;
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        const total = r + g + b || 1;
+        const tone = Math.abs(r / total - color[0]) + Math.abs(g / total - color[1]);
+        mask[i] = total > 95 && tone < .14 && (Math.max(r,g,b) - Math.min(r,g,b)) / total > .09;
+      }
+    }
+    const found = [];
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+      const start = y * width + x;
+      if (!mask[start]) continue;
+      mask[start] = 0;
+      queue[0] = start;
+      let length = 1, sx = 0, sy = 0, l = x, r = x, t = y, b = y;
+      for (let j = 0; j < length; j++) {
+        const i = queue[j], px = i % width, py = Math.floor(i / width);
+        sx += px; sy += py;
+        l = Math.min(l, px); r = Math.max(r, px);
+        t = Math.min(t, py); b = Math.max(b, py);
+        for (const next of [px > left ? i-1 : -1, px < right ? i+1 : -1,
+          py > top ? i-width : -1, py < bottom ? i+width : -1]) {
+          if (next < 0 || !mask[next]) continue;
+          mask[next] = 0;
+          queue[length++] = next;
+        }
+      }
+      const w = r-l+1, h = b-t+1;
+      if (length >= 6 && Math.min(w,h) >= 3 && Math.max(w,h) / Math.min(w,h) < 2.4
+          && length / (w*h) > .37) {
+        found.push({x:sx/length, y:sy/length, radius:(w+h)/4});
+      }
+    }
+    return found;
+  }
+
+  function fit(rows, values) {
+    const n = rows[0].length;
+    const matrix = Array.from({length:n}, (_, i) =>
+      Array.from({length:n+1}, (_, j) => rows.reduce((sum, row, k) =>
+        sum + row[i] * (j === n ? values[k] : row[j]), 0)));
+    for (let i=0; i<n; i++) {
+      let pivot = i;
+      for (let j=i+1; j<n; j++) if (Math.abs(matrix[j][i]) > Math.abs(matrix[pivot][i])) pivot = j;
+      [matrix[i], matrix[pivot]] = [matrix[pivot], matrix[i]];
+      const scale = matrix[i][i];
+      if (Math.abs(scale) < 1e-9) return null;
+      matrix[i] = matrix[i].map(value => value / scale);
+      for (let j=0; j<n; j++) {
+        if (j === i) continue;
+        const factor = matrix[j][i];
+        matrix[j] = matrix[j].map((value,k) => value - matrix[i][k] * factor);
+      }
+    }
+    return matrix.map(row => row[n]);
+  }
+
+  function measure(points, rim, frameWidth, radius = 0) {
+    if (points.length < 5 || rim.length !== 2) return null;
+    const sorted = [...points].sort((a,b) => a.t-b.t);
+    const start = sorted[0].t, duration = sorted.at(-1).t-start;
+    if (duration < .12) return null;
+    const width = Math.abs(rim[1].x-rim[0].x);
+    if (width < 4) return null;
+    const center = {x:(rim[0].x+rim[1].x)/2, y:(rim[0].y+rim[1].y)/2};
+    const time = sorted.map(p => (p.t-start)/duration);
+    const x = fit(time.map(t => [1,t]), sorted.map(p => p.x-center.x));
+    const y = fit(time.map(t => [1,t,t*t]), sorted.map(p => p.y-center.y));
+    if (!x || !y || y[2] <= 0 || Math.abs(x[1]) < width*.25) return null;
+    const [a,b,c] = y;
+    const apex = -b/(2*c);
+    if (apex < .04 || apex > .95) return null;
+    const error = Math.sqrt(time.reduce((sum,t,i) => sum +
+      (sorted[i].x-center.x-x[0]-x[1]*t)**2 +
+      (sorted[i].y-center.y-a-b*t-c*t*t)**2,0)/time.length);
+    if (error > Math.max(width*.27, frameWidth*.009)) return null;
+    const discriminant = b*b-4*c*a;
+    const descending = discriminant > 0 ? (-b + Math.sqrt(discriminant))/(2*c) : Infinity;
+    const withinRange = descending <= 1.12;
+    const angle = withinRange ? Math.atan2(b+2*c*descending, Math.abs(x[1]))*180/Math.PI : null;
+    let outcome = '判定保留';
+    if (withinRange) {
+      const crossX = Math.abs(x[0]+x[1]*descending);
+      const margin = Math.max(radius, width*.12) + error;
+      const before = sorted.some(p => p.t >= start + (apex+descending)/2*duration && p.y < center.y);
+      const after = sorted.some(p => p.t > start+descending*duration && p.y > center.y+width*.08);
+      if (before && after && crossX+margin < width/2) outcome = '成功';
+      if (before && after && crossX-margin > width/2) outcome = '失敗';
+    }
+    const end = Math.min(1, descending);
+    const curve = Array.from({length:61}, (_,i) => {
+      const t = i/60*end;
+      return {x:center.x+x[0]+x[1]*t,y:center.y+a+b*t+c*t*t};
+    });
+    return {angle,outcome,height:-(a+b*apex+c*apex*apex)/width,center,width,
+      direction:Math.sign(x[1]),curve,points:sorted.length,error};
+  }
+  return {candidates,measure};
+})();
+if (typeof module !== 'undefined') module.exports = ShotAnalysis;

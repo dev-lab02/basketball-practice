@@ -1,0 +1,477 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const video = $('video'), overlay = $('overlay'), stage = overlay.parentElement;
+const clips = new Map();
+const palette = ['#c9fa73','#ffac79','#8ed8ff','#f7a9e4','#ffdc82','#acb1ff'];
+let current, url, mode, busy = false, database;
+
+function announce(message) {
+  $('notice').textContent = message;
+  $('notice').hidden = !message;
+}
+
+function openDatabase() {
+  return new Promise((resolve,reject) => {
+    const request = indexedDB.open('shot-arc-library',1);
+    request.onupgradeneeded = () => request.result.createObjectStore('clips',{keyPath:'id'});
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function transact(mode, action) {
+  return new Promise((resolve,reject) => {
+    const tx = database.transaction('clips',mode);
+    const request = action(tx.objectStore('clips'));
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function persist(clip) {
+  try {
+    await transact('readwrite', store => store.put(clip));
+    return true;
+  } catch {
+    announce('端末に保存できませんでした。この画面の表示中は使えます。空き容量やブラウザの設定を確認してください。');
+    return false;
+  }
+}
+
+async function add(blob, name, demo = false) {
+  const clip = {id:crypto.randomUUID?.() ?? Date.now()+'-'+Math.random(), name, blob, demo,
+    created:Date.now(), rim:demo ? [{x:508,y:194},{x:572,y:194}] : [], points:[]};
+  if (demo) clip.seed = {x:120,y:270,t:0};
+  clips.set(clip.id,clip);
+  await persist(clip);
+  return clip;
+}
+
+function lock(value = true) {
+  busy = value;
+  for (const id of ['demo','files','play','back','time','forward','override']) $(id).disabled = value;
+  render();
+}
+
+async function addFiles(files) {
+  if (busy || !files.length) return;
+  lock();
+  announce('');
+  let last;
+  try {
+    for (const file of files) last = await add(file, file.name);
+    if (last) select(last);
+  } finally { lock(false); }
+}
+
+$('files').onchange = event => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  addFiles(files);
+};
+$('demo').onclick = async () => {
+  if (busy) return;
+  const existing = [...clips.values()].find(clip => clip.demo);
+  if (existing) { select(existing); return; }
+  lock();
+  try {
+    const response = await fetch('./assets/sample.mp4');
+    if (!response.ok) throw Error();
+    select(await add(await response.blob(),'サンプル · サイドビュー',true));
+  } catch { announce('サンプルを開けませんでした。端末の動画を追加できます。'); }
+  finally { lock(false); }
+};
+
+function select(clip) {
+  current = clip;
+  mode = undefined;
+  window.clearTimeout(seekTimer);
+  video.pause();
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(clip.blob);
+  video.src = url;
+  $('time').value = 0;
+  $('clock').value = '0.00 秒';
+  render();
+}
+
+function render() {
+  $('editor').hidden = !current;
+  $('empty').hidden = Boolean(current);
+  $('clipName').textContent = current?.name ?? '動画未選択';
+  overlay.classList.toggle('active', Boolean(mode && !busy));
+  const ready = video.readyState >= 2 && Number.isFinite(video.duration) && !busy;
+  for (const id of ['calibrate','seed','manual']) $(id).disabled = !ready;
+  $('run').disabled = !ready || current?.rim.length !== 2 || !current?.seed;
+  $('manual').textContent = mode === 'manual' ? '入力した軌道を分析' : '軌道を手動で入力';
+  $('guide').textContent = busy ? (current ? '処理中…' : '動画を読み込み中…') :
+    mode === 'ring-left' ? 'リングの左側の内縁をタップしてください。' :
+    mode === 'ring-right' ? 'リングの右側の内縁をタップしてください。' :
+    mode === 'seed' ? '再生位置を合わせ、手を離れたボールの中心をタップしてください。' :
+    mode === 'manual' ? `フレームを移動してボール中心をタップしてください（${current.points.length} 点）。` :
+    current?.rim.length !== 2 ? 'まずリングの左右の内縁を指定します。' :
+    !current?.seed ? 'ボールを放した直後のフレームでボールを指定します。' :
+    'リングとボールの指定が完了しました。';
+  const result = current?.result;
+  $('angle').textContent = result?.angle != null ? result.angle.toFixed(1)+'°' : '—';
+  $('outcome').textContent = current?.override || result?.outcome || '—';
+  $('height').textContent = result ? result.height.toFixed(2)+' 倍' : '—';
+  $('resultNote').textContent = result ? `${result.points} 点から推定。高さはリング面から頂点までの距離をリング幅で割った値です。` :
+    '入射角はリングの水平面と下降中の軌道がなす角です。';
+  $('overrideWrap').hidden = !result;
+  $('override').value = current?.override ?? '';
+  $('count').textContent = clips.size+' 本';
+  const list = $('list');
+  list.replaceChildren();
+  if (!clips.size) list.textContent = 'まだ動画がありません。';
+  for (const clip of [...clips.values()].sort((a,b) => b.created-a.created)) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const open = document.createElement('button');
+    open.className = 'button clip'+(clip === current ? ' selected' : '');
+    open.textContent = (clip.result ? '✓ ' : '')+clip.name;
+    open.title = clip.name;
+    open.disabled = busy;
+    open.onclick = () => select(clip);
+    const remove = document.createElement('button');
+    remove.className = 'button';
+    remove.textContent = '削除';
+    remove.setAttribute('aria-label',clip.name+'を削除');
+    remove.disabled = busy;
+    remove.onclick = async () => {
+      if (!confirm(clip.name+'を端末から削除しますか？')) return;
+      lock();
+      try {
+        if (database) await transact('readwrite',store => store.delete(clip.id));
+        clips.delete(clip.id);
+        if (clip === current) {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+          URL.revokeObjectURL(url);
+          url = current = mode = undefined;
+          if (clips.size) select(clips.values().next().value);
+        }
+      } catch { announce('動画を削除できませんでした。'); }
+      finally { lock(false); }
+    };
+    row.append(open,remove);
+    list.append(row);
+  }
+  drawOverlay();
+  drawChart();
+}
+
+function drawOverlay() {
+  if (!current || !video.videoWidth) return;
+  const scale = Math.min(video.clientWidth/video.videoWidth,video.clientHeight/video.videoHeight);
+  overlay.style.width = video.videoWidth*scale+'px';
+  overlay.style.height = video.videoHeight*scale+'px';
+  if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) {
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+  }
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0,0,overlay.width,overlay.height);
+  const unit = overlay.width/640;
+  function line(points,color) {
+    if (!points.length) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3*unit;
+    ctx.beginPath();
+    points.forEach((p,i) => i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y));
+    ctx.stroke();
+  }
+  line(current.result?.curve ?? [],'#c9fa73');
+  line(current.rim,'#ffac79');
+  const markers = [[current.rim,'#ffac79'],[current.points,'#c9fa73']];
+  if (current.seed) markers.push([[current.seed],'#8ed8ff']);
+  for (const [points,color] of markers) {
+    ctx.fillStyle = color;
+    for (const point of points) {
+      ctx.beginPath();
+      ctx.arc(point.x,point.y,4*unit,0,2*Math.PI);
+      ctx.fill();
+    }
+  }
+}
+
+function setMode(next) {
+  video.pause();
+  mode = next;
+  announce('');
+  render();
+}
+$('calibrate').onclick = () => setMode('ring-left');
+$('seed').onclick = () => setMode('seed');
+$('manual').onclick = async () => {
+  if (current.rim.length !== 2) { announce('先にリングを指定してください。'); return; }
+  if (mode !== 'manual') { setMode('manual'); return; }
+  const result = ShotAnalysis.measure(current.points,current.rim,video.videoWidth);
+  if (!result) {
+    announce('軌道を推定できませんでした。上昇・頂点・下降で異なる時刻の点を 5 点以上入力してください。同じフレームをタップすると点を修正できます。');
+    return;
+  }
+  current.result = result;
+  current.override = '';
+  setMode(undefined);
+  await persist(current);
+};
+
+overlay.onclick = async event => {
+  if (!mode || busy || video.seeking || !video.paused) return;
+  const rect = overlay.getBoundingClientRect();
+  const point = {x:(event.clientX-rect.left)/rect.width*overlay.width,
+    y:(event.clientY-rect.top)/rect.height*overlay.height,t:video.currentTime};
+  if (mode === 'ring-left') {
+    current.rim = [point];
+    current.result = current.override = undefined;
+    mode = 'ring-right';
+  } else if (mode === 'ring-right') {
+    if (point.x-current.rim[0].x < overlay.width*.012) {
+      announce('右側の内縁を、左端から離して指定してください。'); return;
+    }
+    current.rim.push(point);
+    mode = undefined;
+  } else if (mode === 'seed') {
+    current.seed = point;
+    mode = undefined;
+  } else {
+    current.points = current.points.filter(p => Math.abs(p.t-point.t) > .014);
+    current.points.push(point);
+  }
+  announce('');
+  render();
+  await persist(current);
+};
+
+$('override').onchange = async event => {
+  current.override = event.target.value;
+  render();
+  await persist(current);
+};
+
+video.onloadeddata = () => {
+  $('time').max = video.duration;
+  render();
+};
+video.onerror = () => { announce('この動画を再生できません。H.264 の MP4 をお試しください。'); render(); };
+video.ontimeupdate = () => {
+  if (busy) return;
+  $('time').value = video.currentTime;
+  $('clock').value = video.currentTime.toFixed(2)+' 秒';
+};
+video.onplay = video.onpause = () => { $('play').textContent = video.paused ? '再生' : '一時停止'; };
+$('play').onclick = () => {
+  if (video.paused) video.play().catch(() => announce('動画を再生できませんでした。'));
+  else video.pause();
+};
+let seekTimer;
+$('time').oninput = event => {
+  video.pause();
+  const time = Number(event.target.value);
+  $('clock').value = time.toFixed(2)+' 秒';
+  clearTimeout(seekTimer);
+  seekTimer = setTimeout(() => { video.currentTime = time; },45);
+};
+function step(delta) {
+  clearTimeout(seekTimer);
+  video.pause();
+  video.currentTime = Math.min(video.duration,Math.max(0,video.currentTime+delta/30));
+}
+$('back').onclick = () => step(-1);
+$('forward').onclick = () => step(1);
+new ResizeObserver(drawOverlay).observe(stage);
+
+function seek(time) {
+  if (Math.abs(video.currentTime-time) < .001 && !video.seeking) return Promise.resolve();
+  return new Promise((resolve,reject) => {
+    const timer = setTimeout(() => finish(false),3500);
+    function finish(ok) {
+      clearTimeout(timer);
+      video.removeEventListener('seeked', done);
+      video.removeEventListener('error', fail);
+      if (ok) resolve(); else reject(Error('seek'));
+    }
+    const done = () => finish(true), fail = () => finish(false);
+    video.addEventListener('seeked',done);
+    video.addEventListener('error',fail);
+    video.currentTime = time;
+  });
+}
+
+async function track(clip) {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));
+  const w = canvas.width = Math.round(video.videoWidth*scale);
+  const h = canvas.height = Math.round(video.videoHeight*scale);
+  const ctx = canvas.getContext('2d',{willReadFrequently:true});
+  function pixels() {
+    ctx.drawImage(video,0,0,w,h);
+    return ctx.getImageData(0,0,w,h).data;
+  }
+  const t0 = clip.seed.t;
+  await seek(t0);
+  const xs = Math.round(clip.seed.x*scale), ys = Math.round(clip.seed.y*scale);
+  const sample = pixels(), color = [0,0];
+  let total = 0;
+  for (let y = Math.max(0,ys-1); y <= Math.min(h-1,ys+1); y++) {
+    for (let x = Math.max(0,xs-1); x <= Math.min(w-1,xs+1); x++) {
+      const i = (y*w+x)*4;
+      color[0] += sample[i]; color[1] += sample[i+1];
+      total += sample[i]+sample[i+1]+sample[i+2];
+    }
+  }
+  if (!total) return null;
+  color[0] /= total; color[1] /= total;
+  const rimWidth = Math.abs(clip.rim[0].x-clip.rim[1].x)*scale;
+  const rimY = (clip.rim[0].y+clip.rim[1].y)/2*scale;
+  const points = [{x:xs,y:ys,t:t0}];
+  let radius = Math.max(2.5,rimWidth*.24);
+  let gaps = 0, minY = ys;
+  const step = 1/24;
+  for (let frame = 1; frame <= 96; frame++) {
+    const t = t0+frame*step;
+    if (t >= video.duration-.015) break;
+    await seek(t);
+    const previous = points.at(-1), before = points.at(-2);
+    const elapsed = t-previous.t;
+    const prediction = before ? elapsed/(previous.t-before.t) : 0;
+    const px = previous.x+(previous.x-(before?.x ?? previous.x))*prediction;
+    const py = previous.y+(previous.y-(before?.y ?? previous.y))*prediction;
+    const range = Math.max(w*.09,radius*4)*(1+gaps*.2);
+    const bounds = {left:Math.max(0,Math.floor(px-range)),top:Math.max(0,Math.floor(py-range)),
+      right:Math.min(w-1,Math.ceil(px+range)),bottom:Math.min(h-1,Math.ceil(py+range))};
+    const ranked = ShotAnalysis.candidates(pixels(),w,h,bounds,color)
+      .filter(p => p.radius > radius*.47 && p.radius < radius*1.85)
+      .map(p => ({...p, cost:Math.hypot(p.x-px,p.y-py)+Math.abs(p.radius-radius)*3}))
+      .sort((a,b) => a.cost-b.cost);
+    const best = ranked[0];
+    if (!best || best.cost > range*.89) {
+      if (++gaps > 6) break;
+      continue;
+    }
+    gaps = 0;
+    radius = radius*.76+best.radius*.24;
+    minY = Math.min(minY,best.y);
+    points.push({...best,t});
+    $('guide').textContent = `ボールを追跡中… ${points.length} 点`;
+    if (points.length >= 6 && minY < rimY-rimWidth*.35 && best.y > rimY+rimWidth*.43) break;
+  }
+  return ShotAnalysis.measure(points.map(p => ({x:p.x/scale,y:p.y/scale,t:p.t})),
+    clip.rim,video.videoWidth,radius/scale);
+}
+
+$('run').onclick = async () => {
+  const clip = current;
+  mode = undefined;
+  video.pause();
+  clearTimeout(seekTimer);
+  lock();
+  announce('');
+  try {
+    const result = await track(clip);
+    if (!result) {
+      announce('軌道を推定できませんでした。ボールの位置を再指定するか、手動で点を入力してください。');
+      return;
+    }
+    clip.result = result;
+    clip.override = '';
+    await persist(clip);
+  } catch {
+    announce('動画のフレームを読み取れませんでした。動画形式を確認してください。');
+  } finally {
+    lock(false);
+    video.ontimeupdate();
+  }
+};
+
+function drawChart() {
+  const canvas = $('chart'), ctx = canvas.getContext('2d');
+  const data = [...clips.values()].filter(clip => clip.result);
+  $('export').disabled = !data.length;
+  const rect = canvas.getBoundingClientRect(), scale = Math.min(2,devicePixelRatio || 1);
+  const w = rect.width, h = rect.height;
+  if (!w || !h) return;
+  canvas.width = Math.round(w*scale); canvas.height = Math.round(h*scale);
+  ctx.scale(scale,scale);
+  const legend = $('legend');
+  legend.replaceChildren();
+  ctx.fillStyle = '#aab9aa';
+  ctx.font = '14px system-ui';
+  if (!data.length) {
+    ctx.textAlign = 'center';
+    ctx.fillText('分析した軌道がここに表示されます',w/2,h/2);
+    return;
+  }
+  const curves = data.map(({result:r}) => r.curve.map(p =>
+    ({x:(p.x-r.center.x)/r.width*r.direction,y:(r.center.y-p.y)/r.width})));
+  let minX = -1, maxX = 1, minY = -1, maxY = 1;
+  for (const curve of curves) for (const p of curve) {
+    minX = Math.min(minX,p.x); maxX = Math.max(maxX,p.x);
+    minY = Math.min(minY,p.y); maxY = Math.max(maxY,p.y);
+  }
+  minX = Math.floor(minX); maxX = Math.ceil(maxX);
+  minY = Math.floor(minY); maxY = Math.ceil(maxY);
+  const X = x => 40+(x-minX)/(maxX-minX)*(w-57);
+  const Y = y => h-28-(y-minY)/(maxY-minY)*(h-47);
+  function line(x1,y1,x2,y2,color,width=1) {
+    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+  for (let i=0; i<=4; i++) {
+    const y = minY+(maxY-minY)*i/4;
+    line(39,Y(y),w-17,Y(y),'#384339');
+    ctx.fillText(Number(y.toFixed(1)),4,Y(y)+4);
+  }
+  line(X(0),Y(minY),X(0),Y(maxY),'#698070');
+  line(X(-.5),Y(0),X(.5),Y(0),'#e8ece5',4);
+  curves.forEach((curve,i) => {
+    const color = palette[i%palette.length];
+    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 2.5;
+    ctx.setLineDash(i >= palette.length ? [7,4+(i%5)] : []);
+    curve.forEach((p,j) => j ? ctx.lineTo(X(p.x),Y(p.y)) : ctx.moveTo(X(p.x),Y(p.y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const label = document.createElement('span');
+    label.style.color = color;
+    label.textContent = '● '+data[i].name;
+    legend.append(label);
+  });
+}
+
+$('export').onclick = () => {
+  const rows = [['動画','入射角（度）','判定','アーチ高（リング幅比）','追跡点数']];
+  for (const clip of clips.values()) {
+    const r = clip.result;
+    if (!r) continue;
+    const name = /^[\s]*[=+\-@]/.test(clip.name) ? "'"+clip.name : clip.name;
+    rows.push([name,r.angle?.toFixed(2) ?? '',clip.override || r.outcome,r.height.toFixed(3),r.points]);
+  }
+  const csv = rows.map(row => row.map(value => '"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n');
+  const address = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = address;
+  link.download = 'shot-arc-results.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(address),1000);
+};
+new ResizeObserver(drawChart).observe($('chart'));
+
+(async () => {
+  lock();
+  try {
+    database = await openDatabase();
+    for (const clip of await transact('readonly',store => store.getAll())) clips.set(clip.id,clip);
+    const latest = [...clips.values()].sort((a,b) => b.created-a.created)[0];
+    if (latest) select(latest);
+  } catch {
+    announce('ブラウザの端末保存を利用できません。この画面の表示中は分析できます。');
+  } finally { lock(false); }
+})();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => { $('offline').textContent = 'オフライン利用可'; })
+    .catch(() => { $('offline').textContent = '端末内で分析'; });
+}

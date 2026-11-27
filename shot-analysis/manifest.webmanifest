@@ -1,0 +1,15 @@
+{
+  "id":"./",
+  "name":"シュート軌道ラボ",
+  "short_name":"軌道ラボ",
+  "lang":"ja",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "background_color":"#151916",
+  "theme_color":"#151916",
+  "icons":[
+    {"src":"./assets/icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"./assets/icon-512.png","sizes":"512x512","type":"image/png"}
+  ]
+}
