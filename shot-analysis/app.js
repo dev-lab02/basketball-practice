@@ -108,15 +108,20 @@ function render() {
   const ready = video.readyState >= 2 && Number.isFinite(video.duration) && !busy;
   for (const id of ['calibrate','seed','manual']) $(id).disabled = !ready;
   $('run').disabled = !ready || current?.rim.length !== 2 || !current?.seed;
+  $('assist').disabled = !ready || !current?.seed;
+  $('assist').setAttribute('aria-pressed', String(mode === 'assist'));
+  $('clearAssist').hidden = !current?.assist;
+  $('clearAssist').disabled = !ready;
   $('manual').textContent = mode === 'manual' ? '入力した軌道を分析' : '軌道を手動で入力';
   $('guide').textContent = busy ? (current ? '処理中…' : '動画を読み込み中…') :
     mode === 'ring-left' ? 'リングの左側の内縁をタップしてください。' :
     mode === 'ring-right' ? 'リングの右側の内縁をタップしてください。' :
     mode === 'seed' ? '再生位置を合わせ、手を離れたボールの中心をタップしてください。' :
+    mode === 'assist' ? 'リリースより後でボール全体が見えるフレームに移動し、中心をタップしてください。' :
     mode === 'manual' ? `フレームを移動してボール中心をタップしてください（${current.points.length} 点）。` :
     current?.rim.length !== 2 ? 'まずリングの左右の内縁を指定します。' :
     !current?.seed ? 'ボールを放した直後のフレームでボールを指定します。' :
-    'リングとボールの指定が完了しました。';
+    current.assist ? '補助点を使って自動分析できます。' : 'リングとボールの指定が完了しました。';
   const result = current?.result;
   $('arcPng').disabled = !result || !ready;
   const projected = current?.view === 'oblique';
@@ -198,6 +203,7 @@ function drawOverlay() {
   line(current.rim,'#ffac79');
   const markers = [[current.rim,'#ffac79'],[current.points,'#c9fa73']];
   if (current.seed) markers.push([[current.seed],'#8ed8ff']);
+  if (current.assist) markers.push([[current.assist],'#ffda78']);
   for (const [points,color] of markers) {
     ctx.fillStyle = color;
     for (const point of points) {
@@ -223,6 +229,13 @@ function setMode(next) {
 }
 $('calibrate').onclick = () => setMode('ring-left');
 $('seed').onclick = () => setMode('seed');
+$('assist').onclick = () => setMode(mode === 'assist' ? undefined : 'assist');
+$('clearAssist').onclick = async () => {
+  const clip = current;
+  delete clip.assist;
+  setMode(undefined);
+  await persist(clip);
+};
 $('manual').onclick = async () => {
   if (current.rim.length !== 2) { announce('先にリングを指定してください。'); return; }
   if (mode !== 'manual') { setMode('manual'); return; }
@@ -247,17 +260,22 @@ overlay.onclick = async event => {
     await applyMark(point);
     return;
   }
+  if (mode === 'assist' && (point.t < current.seed.t+.12 || point.t > current.seed.t+4)) {
+    announce('補助点は、最初のボール指定から 0.12～4 秒後の場面で指定できます。');
+    return;
+  }
   const zoom = $('zoom'), dialog = $('markDialog');
+  const isBall = mode === 'seed' || mode === 'assist';
   const side = overlay.width * .12, startX = point.x - side / 2, startY = point.y - side / 2;
   const ctx = zoom.getContext('2d');
-  $('markTitle').textContent = mode === 'seed' ? 'ボール中心を微調整' : 'リングの内縁を微調整';
+  $('markTitle').textContent = isBall ? 'ボール中心を微調整' : 'リングの内縁を微調整';
   const center = {x:zoom.width/2,y:zoom.height/2};
   const hintButton = $('useHint');
   ctx.clearRect(0,0,zoom.width,zoom.height);
   ctx.drawImage(video,startX,startY,side,side,0,0,zoom.width,zoom.height);
   const data = ctx.getImageData(0,0,zoom.width,zoom.height).data;
   let hint;
-  if (mode === 'seed') {
+  if (isBall) {
     const i = 4*(center.y*zoom.width+center.x);
     const total = data[i]+data[i+1]+data[i+2] || 1;
     hint = ShotAnalysis.candidates(data,zoom.width,zoom.height,
@@ -320,6 +338,12 @@ async function applyMark(point) {
     mode = undefined;
   } else if (mode === 'seed') {
     current.seed = point;
+    if (current.assist && (current.assist.t < point.t+.12 || current.assist.t > point.t+4)) {
+      delete current.assist;
+    }
+    mode = undefined;
+  } else if (mode === 'assist') {
+    current.assist = point;
     mode = undefined;
   } else {
     current.points = current.points.filter(p => Math.abs(p.t-point.t) > .014);
@@ -402,18 +426,27 @@ function seek(time) {
 
 async function track(clip) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1,640/Math.max(video.videoWidth,video.videoHeight));
+  const scale = Math.min(1,720/Math.max(video.videoWidth,video.videoHeight));
   const w = canvas.width = Math.round(video.videoWidth*scale);
   const h = canvas.height = Math.round(video.videoHeight*scale);
+  const scaleX = w/video.videoWidth, scaleY = h/video.videoHeight;
   const ctx = canvas.getContext('2d',{willReadFrequently:true});
   function pixels() {
     ctx.drawImage(video,0,0,w,h);
     return ctx.getImageData(0,0,w,h).data;
   }
+  function boundsAround(centers, margin) {
+    return {
+      left:Math.max(0,Math.min(w-1,Math.floor(Math.min(...centers.map(p => p.x))-margin))),
+      top:Math.max(0,Math.min(h-1,Math.floor(Math.min(...centers.map(p => p.y))-margin))),
+      right:Math.min(w-1,Math.max(0,Math.ceil(Math.max(...centers.map(p => p.x))+margin))),
+      bottom:Math.min(h-1,Math.max(0,Math.ceil(Math.max(...centers.map(p => p.y))+margin)))
+    };
+  }
   const t0 = clip.seed.t;
   await seek(t0);
-  const xs = Math.max(0,Math.min(w-1,Math.round(clip.seed.x*scale)));
-  const ys = Math.max(0,Math.min(h-1,Math.round(clip.seed.y*scale)));
+  const xs = Math.max(0,Math.min(w-1,Math.round(clip.seed.x*scaleX)));
+  const ys = Math.max(0,Math.min(h-1,Math.round(clip.seed.y*scaleY)));
   const sample = pixels(), color = [0,0];
   let total = 0;
   for (let y = Math.max(0,ys-1); y <= Math.min(h-1,ys+1); y++) {
@@ -423,65 +456,64 @@ async function track(clip) {
       total += sample[i]+sample[i+1]+sample[i+2];
     }
   }
-  if (!total) return {result:null,count:0};
-  color[0] /= total; color[1] /= total;
-  const rimWidth = Math.abs(clip.rim[0].x-clip.rim[1].x)*scale;
-  const rimY = (clip.rim[0].y+clip.rim[1].y)/2*scale;
-  const points = [{x:xs,y:ys,t:t0}];
-  let radius = Math.max(2.5,rimWidth*.24);
-  const seedRange = Math.ceil(Math.max(10,radius*2.5));
-  const seedBall = ShotAnalysis.candidates(sample,w,h,
-    {left:Math.max(0,xs-seedRange),top:Math.max(0,ys-seedRange),
-      right:Math.min(w-1,xs+seedRange),bottom:Math.min(h-1,ys+seedRange)},color)
-    .find(p => Math.hypot(p.x-xs,p.y-ys) <= p.radius*.8 && p.radius < seedRange*.8);
-  if (seedBall) radius = seedBall.radius;
-  let gaps = 0, minY = ys, lastPixels = sample;
-  const step = 1/24;
-  for (let frame = 1; frame <= 96; frame++) {
-    const t = t0+frame*step;
-    if (t >= video.duration-.015) break;
-    await seek(t);
-    const previous = points.at(-1), before = points.at(-2);
-    const elapsed = t-previous.t;
-    const prediction = before ? elapsed/(previous.t-before.t) : 0;
-    const px = previous.x+(previous.x-(before?.x ?? previous.x))*prediction;
-    const py = previous.y+(previous.y-(before?.y ?? previous.y))*prediction;
-    const range = Math.max(w*.09,radius*4)*(1+gaps*.2);
-    const bounds = {left:Math.max(0,Math.floor(px-range)),top:Math.max(0,Math.floor(py-range)),
-      right:Math.min(w-1,Math.ceil(px+range)),bottom:Math.min(h-1,Math.ceil(py+range))};
-    const nextPixels = pixels();
-    const previousPixels = lastPixels;
-    lastPixels = nextPixels;
-    function rank(candidates, minimumMotion) {
-      return candidates
-        .filter(p => p.radius > radius*.47 && p.radius < radius*1.85)
-        .map(p => {
-          const movement = ShotAnalysis.motion(nextPixels,previousPixels,w,h,p);
-          return {...p, movement, cost:Math.hypot(p.x-px,p.y-py)+Math.abs(p.radius-radius)*3
-            + Math.max(0,20-movement)*.85};
-        })
-        .filter(p => p.movement >= minimumMotion)
-        .sort((a,b) => a.cost-b.cost)[0];
-    }
-    let best = rank(ShotAnalysis.candidates(nextPixels,w,h,bounds,color),0);
-    if (!best || best.cost > range*.89) {
-      best = rank(ShotAnalysis.candidates(nextPixels,w,h,bounds,color,.21),24);
-    }
-    if (!best || best.cost > range*.89) {
-      if (++gaps > 6) break;
-      continue;
-    }
-    gaps = 0;
-    radius = radius*.76+best.radius*.24;
-    minY = Math.min(minY,best.y);
-    points.push({...best,t});
-    $('guide').textContent = `ボールを追跡中… ${points.length} 点`;
-    if (points.length >= 6 && minY < rimY-rimWidth*.35 && best.y > rimY+rimWidth*.43) break;
+  if (total) {
+    color[0] /= total; color[1] /= total;
+  } else {
+    color[0] = color[1] = 1/3;
   }
-  const observed = points.map(p => ({x:p.x/scale,y:p.y/scale,t:p.t}));
-  const result = ShotAnalysis.measure(observed,clip.rim,video.videoWidth,radius/scale) ??
-    ShotAnalysis.observedPath(observed,clip.rim,video.videoWidth);
-  return {result,count:observed.length};
+
+  const seed = {x:xs,y:ys};
+  const rimWidth = Math.abs(clip.rim[0].x-clip.rim[1].x)*scaleX;
+  let radius = Math.max(2.5,rimWidth*.24);
+  const seedRange = Math.ceil(Math.max(12,radius*3));
+  const seedBall = ShotDetector.detect(sample,null,w,h,boundsAround([seed],seedRange),
+    {color,radius,centers:[seed]})
+    .filter(p => Math.hypot(p.x-xs,p.y-ys) <= p.radius*.78 && p.radius < seedRange*.78)
+    .sort((a,b) => Math.hypot(a.x-xs,a.y-ys)-Math.hypot(b.x-xs,b.y-ys))[0];
+  if (seedBall) radius = seedBall.radius;
+
+  const step = 1/24;
+  const tracker = ShotTracker.create(clip.seed,{radius:radius/scaleX,frameWidth:video.videoWidth,step});
+  const end = Math.min(t0+4,video.duration-.008);
+  const assist = clip.assist && clip.assist.t > t0 && clip.assist.t <= t0+4 && end > t0
+    ? {...clip.assist,t:Math.min(clip.assist.t,end)} : null;
+  const samples = [];
+  for (let t = t0+step; t < end-step*.3; t += step) {
+    if (!assist || Math.abs(t-assist.t) > step*.43) samples.push(t);
+  }
+  if (end > t0+step*.5 && (!assist || Math.abs(end-assist.t) > step*.43)) samples.push(end);
+  if (assist) {
+    samples.push(assist.t);
+    samples.sort((a,b) => a-b);
+  }
+  let previous = sample;
+  for (const [index,time] of samples.entries()) {
+    const isAssist = assist && time === assist.t;
+    // Seek slightly inside the sampled frame to avoid rounding backward at video time boundaries.
+    await seek(isAssist ? time : Math.min(time+.002,end));
+    const frame = pixels();
+    if (isAssist) {
+      tracker.advance(time,[{x:assist.x,y:assist.y,radius:radius/scaleX,
+        motion:100,colorDistance:0,shape:1,anchor:true}]);
+    } else {
+      const centers = tracker.predictions(time).map(p => ({x:p.x*scaleX,y:p.y*scaleY}));
+      if (assist && time < assist.t) {
+        const fraction = (time-t0)/(assist.t-t0);
+        centers.push({x:xs+(assist.x*scaleX-xs)*fraction,y:ys+(assist.y*scaleY-ys)*fraction});
+      }
+      if (!centers.length) break;
+      const margin = Math.max(Math.max(w,h)*.092,radius*5);
+      const candidates = ShotDetector.detect(frame,previous,w,h,boundsAround(centers,margin),
+        {color,radius,centers});
+      tracker.advance(time,candidates.map(p => ({...p,x:p.x/scaleX,y:p.y/scaleY,radius:p.radius/scaleX})));
+    }
+    previous = frame;
+    if (index % 4 === 0 || index === samples.length-1) {
+      $('guide').textContent = `フレームを分析中… ${index+1} / ${samples.length}`;
+    }
+  }
+  return tracker.result(clip.rim,video.videoWidth,(points,rim,width,ballRadius) =>
+    ShotAnalysis.measure(points,rim,width,ballRadius) ?? ShotAnalysis.observedPath(points,rim,width));
 }
 
 $('run').onclick = async () => {
@@ -494,7 +526,7 @@ $('run').onclick = async () => {
   try {
     const {result,count} = await track(clip);
     if (!result) {
-      announce(`軌道を作成できませんでした（追跡 ${count} 点）。手を離れた直後で、ボール全体が見えるフレームの中心を選んでください。手動入力では異なる時刻の 3 点から軌道を表示できます。`);
+      announce(`軌道を作成できませんでした（追跡 ${count} 点）。リリース直後にボールを指定し、上昇中などボールが見える場面で「追跡の補助点」を追加して再分析できます。`);
       return;
     }
     clip.result = result;
