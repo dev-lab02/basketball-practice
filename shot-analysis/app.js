@@ -118,13 +118,14 @@ function render() {
     !current?.seed ? 'ボールを放した直後のフレームでボールを指定します。' :
     'リングとボールの指定が完了しました。';
   const result = current?.result;
+  $('arcPng').disabled = !result || !ready;
   const projected = current?.view === 'oblique';
   $('view').value = current?.view ?? 'side';
   $('angle').parentElement.firstElementChild.textContent = projected ? '映像上の角度' : '入射角';
   $('angle').textContent = result?.angle != null ? result.angle.toFixed(1)+'°' : '—';
   $('outcome').textContent = current?.override || (result && projected ? '判定保留' : result?.outcome) || '—';
   $('height').textContent = result ? result.height.toFixed(2)+' 倍' : '—';
-  $('resultNote').textContent = result ? `${result.points} 点から推定。高さはリング面から頂点までの距離をリング幅で割った値です。` :
+  $('resultNote').textContent = result ? `${result.points} 点から推定。${result.rejected ? `外れ値 ${result.rejected} 点を除外。` : ''}高さはリング面から頂点までの距離をリング幅で割った値です。` :
     '入射角はリングの水平面と下降中の軌道がなす角です。';
   $('overrideWrap').hidden = !result;
   $('override').value = current?.override ?? '';
@@ -246,11 +247,41 @@ overlay.onclick = async event => {
   const side = overlay.width * .12, startX = point.x - side / 2, startY = point.y - side / 2;
   const ctx = zoom.getContext('2d');
   $('markTitle').textContent = mode === 'seed' ? 'ボール中心を微調整' : 'リングの内縁を微調整';
+  const center = {x:zoom.width/2,y:zoom.height/2};
+  const hintButton = $('useHint');
+  ctx.clearRect(0,0,zoom.width,zoom.height);
+  ctx.drawImage(video,startX,startY,side,side,0,0,zoom.width,zoom.height);
+  const data = ctx.getImageData(0,0,zoom.width,zoom.height).data;
+  let hint;
+  if (mode === 'seed') {
+    const i = 4*(center.y*zoom.width+center.x);
+    const total = data[i]+data[i+1]+data[i+2] || 1;
+    hint = ShotAnalysis.candidates(data,zoom.width,zoom.height,
+      {left:0,top:0,right:zoom.width-1,bottom:zoom.height-1},[data[i]/total,data[i+1]/total])
+      .filter(p => p.radius >= 5 && p.radius < 108 &&
+        Math.hypot(p.x-center.x,p.y-center.y) < Math.min(58,p.radius))
+      .sort((a,b) => Math.hypot(a.x-center.x,a.y-center.y)-Math.hypot(b.x-center.x,b.y-center.y))[0];
+  } else {
+    hint = ShotAnalysis.rimEndpoint(data,zoom.width,zoom.height,center,mode === 'ring-left' ? 'left' : 'right');
+  }
+  hintButton.hidden = !hint;
+  hintButton.onclick = () => {
+    point.x = startX+hint.x/zoom.width*side;
+    point.y = startY+hint.y/zoom.height*side;
+    preview();
+  };
   function preview() {
     ctx.fillStyle = '#101410';
     ctx.fillRect(0,0,zoom.width,zoom.height);
     ctx.drawImage(video,startX,startY,side,side,0,0,zoom.width,zoom.height);
     const x = (point.x-startX)/side*zoom.width, y = (point.y-startY)/side*zoom.height;
+    if (hint) {
+      ctx.strokeStyle = '#ffac79';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(hint.x,hint.y,7,0,Math.PI*2);
+      ctx.stroke();
+    }
     ctx.strokeStyle = '#c9fa73';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -367,7 +398,7 @@ function seek(time) {
 
 async function track(clip) {
   const canvas = document.createElement('canvas');
-  const scale = Math.min(1,480/Math.max(video.videoWidth,video.videoHeight));
+  const scale = Math.min(1,640/Math.max(video.videoWidth,video.videoHeight));
   const w = canvas.width = Math.round(video.videoWidth*scale);
   const h = canvas.height = Math.round(video.videoHeight*scale);
   const ctx = canvas.getContext('2d',{willReadFrequently:true});
@@ -456,6 +487,40 @@ $('run').onclick = async () => {
     lock(false);
     video.ontimeupdate();
   }
+};
+
+$('arcPng').onclick = () => {
+  if (!current?.result || video.readyState < 2) return;
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
+  canvas.width = Math.round(video.videoWidth*scale);
+  canvas.height = Math.round(video.videoHeight*scale);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale,scale);
+  ctx.drawImage(video,0,0);
+  const {curve} = current.result;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const [points,color,width] of [[curve,'#101410',7],[curve,'#c9fa73',4],[current.rim,'#ffac79',4]]) {
+    if (!points.length) continue;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width*video.videoWidth/640;
+    ctx.beginPath();
+    points.forEach((point,i) => i ? ctx.lineTo(point.x,point.y) : ctx.moveTo(point.x,point.y));
+    ctx.stroke();
+  }
+  const name = current.name.replace(/\.[^.]+$/,'')+'-arc.png';
+  canvas.toBlob(blob => {
+    if (!blob) { announce('アーチ画像を作成できませんでした。'); return; }
+    const address = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = address;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(address),1500);
+  },'image/png');
 };
 
 function drawChart() {

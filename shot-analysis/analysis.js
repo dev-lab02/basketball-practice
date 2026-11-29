@@ -79,13 +79,77 @@ const ShotAnalysis = (() => {
     return matrix.map(row => row[n]);
   }
 
+  function rimEndpoint(pixels, width, height, point, side) {
+    const maxDistance = Math.min(width, height) * .21;
+    const minLength = Math.max(7, Math.round(width * .12));
+    const candidates = [];
+    for (let y = Math.max(0,Math.floor(point.y-maxDistance)); y < Math.min(height,point.y+maxDistance); y++) {
+      let start = -1;
+      for (let x = 0; x <= width; x++) {
+        const i = (y*width+x)*4;
+        const r = pixels[i], g = pixels[i+1], b = pixels[i+2];
+        const orange = x < width && r > 95 && r-g > 19 && g-b > 9 && r-b > 38;
+        if (orange) {
+          if (start < 0) start = x;
+          continue;
+        }
+        if (start >= 0 && x-start >= minLength) {
+          const endpoint = side === 'left' ? start : x-1;
+          const distance = Math.hypot(endpoint-point.x,y-point.y);
+          if (endpoint > 1 && endpoint < width-2 && distance < maxDistance) {
+            candidates.push({x:endpoint,y,distance,length:x-start});
+          }
+        }
+        start = -1;
+      }
+    }
+    const band = candidates.filter(candidate => candidates.some(other =>
+      other.y === candidate.y+1 && Math.abs(other.x-candidate.x) <= 3));
+    band.sort((a,b) => a.distance-b.distance || b.length-a.length);
+    const best = band[0];
+    return best ? {x:best.x,y:best.y+.5} : null;
+  }
+
+  function rejectOutliers(points, tolerance) {
+    if (points.length < 7) return points;
+    const start = points[0].t;
+    const duration = points.at(-1).t-start;
+    if (duration < .12) return points;
+    const times = points.map(p => (p.t-start)/duration);
+    const anchors = Array.from({length:Math.min(11,points.length)}, (_,i) =>
+      Math.round(i*(points.length-1)/(Math.min(11,points.length)-1)));
+    let best = [], bestError = Infinity;
+    for (const i of anchors) for (const j of anchors) for (const k of anchors) {
+      if (i >= j || j >= k || times[j]-times[i] < .1 || times[k]-times[j] < .1) continue;
+      const indices = [i,j,k];
+      const x = fit(indices.map(idx => [1,times[idx]]),indices.map(idx => points[idx].x));
+      const y = fit(indices.map(idx => [1,times[idx],times[idx]**2]),indices.map(idx => points[idx].y));
+      if (!x || !y || y[2] <= 0) continue;
+      const inliers = [];
+      let error = 0;
+      points.forEach((p,idx) => {
+        const t = times[idx];
+        const distance = Math.hypot(p.x-x[0]-x[1]*t,p.y-y[0]-y[1]*t-y[2]*t*t);
+        if (distance > tolerance) return;
+        inliers.push(p);
+        error += distance**2;
+      });
+      if (inliers.length > best.length || (inliers.length === best.length && error < bestError)) {
+        best = inliers;
+        bestError = error;
+      }
+    }
+    return best.length >= Math.max(5,Math.ceil(points.length*.65)) ? best : points;
+  }
+
   function measure(points, rim, frameWidth, radius = 0) {
     if (points.length < 5 || rim.length !== 2) return null;
-    const sorted = [...points].sort((a,b) => a.t-b.t);
-    const start = sorted[0].t, duration = sorted.at(-1).t-start;
-    if (duration < .12) return null;
     const width = Math.abs(rim[1].x-rim[0].x);
     if (width < 4) return null;
+    const ordered = [...points].sort((a,b) => a.t-b.t);
+    const sorted = rejectOutliers(ordered,Math.max(width*.19,frameWidth*.006,3));
+    const start = sorted[0].t, duration = sorted.at(-1).t-start;
+    if (duration < .12) return null;
     const center = {x:(rim[0].x+rim[1].x)/2, y:(rim[0].y+rim[1].y)/2};
     const time = sorted.map(p => (p.t-start)/duration);
     const x = fit(time.map(t => [1,t]), sorted.map(p => p.x-center.x));
@@ -117,8 +181,8 @@ const ShotAnalysis = (() => {
       return {x:center.x+x[0]+x[1]*t,y:center.y+a+b*t+c*t*t};
     });
     return {angle,outcome,height:-(a+b*apex+c*apex*apex)/width,center,width,
-      direction:Math.sign(x[1]),curve,points:sorted.length,error};
+      direction:Math.sign(x[1]),curve,points:sorted.length,rejected:points.length-sorted.length,error};
   }
-  return {candidates,measure,motion};
+  return {candidates,measure,motion,rimEndpoint};
 })();
 if (typeof module !== 'undefined') module.exports = ShotAnalysis;

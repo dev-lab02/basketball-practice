@@ -41,7 +41,7 @@
 </div>
 </section>
 <aside class="side">
-<section class="panel"><div class="section-head"><h2>分析結果</h2></div>
+<section class="panel"><div class="section-head"><h2>分析結果</h2><button id="arcPng" class="button" disabled>アーチ画像を保存</button></div>
 <div class="metrics"><div><span>入射角</span><strong id="angle">—</strong></div><div><span>判定</span><strong id="outcome">—</strong></div><div><span>アーチ高</span><strong id="height">—</strong></div></div>
 <p class="note" id="resultNote">入射角はリングの水平面と下降中の軌道がなす角です。</p>
 <label id="overrideWrap" hidden>判定を修正 <select id="override"><option value="">自動判定</option><option>成功</option><option>失敗</option><option>判定保留</option></select></label>
@@ -57,7 +57,7 @@
 <h2 id="markTitle">位置を微調整</h2>
 <p>拡大画像をタップして位置を調整できます。</p>
 <canvas id="zoom" width="300" height="300" aria-label="指定位置の拡大画像"></canvas>
-<form method="dialog" class="actions"><button class="button" value="cancel">キャンセル</button><button class="button primary" value="confirm">この位置を使う</button></form>
+<form method="dialog" class="actions"><button id="useHint" type="button" class="button" hidden>検出候補に合わせる</button><button class="button" value="cancel">キャンセル</button><button class="button primary" value="confirm">この位置を使う</button></form>
 </dialog>
 </main>
 <footer>シュート軌道ラボ</footer>
