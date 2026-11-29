@@ -1,6 +1,6 @@
 'use strict';
 const ShotAnalysis = (() => {
-  function candidates(data, width, height, bounds, color) {
+  function candidates(data, width, height, bounds, color, tolerance = .14) {
     const {left, top, right, bottom} = bounds;
     const mask = new Uint8Array(width * height);
     const queue = new Int32Array(mask.length);
@@ -10,7 +10,7 @@ const ShotAnalysis = (() => {
         const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
         const total = r + g + b || 1;
         const tone = Math.abs(r / total - color[0]) + Math.abs(g / total - color[1]);
-        mask[i] = total > 95 && tone < .14 && (Math.max(r,g,b) - Math.min(r,g,b)) / total > .09;
+        mask[i] = total > 95 && tone < tolerance && (Math.max(r,g,b) - Math.min(r,g,b)) / total > .09;
       }
     }
     const found = [];
@@ -183,6 +183,18 @@ const ShotAnalysis = (() => {
     return {angle,outcome,height:-(a+b*apex+c*apex*apex)/width,center,width,
       direction:Math.sign(x[1]),curve,points:sorted.length,rejected:points.length-sorted.length,error};
   }
-  return {candidates,measure,motion,rimEndpoint};
+  function observedPath(points, rim, frameWidth) {
+    if (points.length < 3 || rim.length !== 2) return null;
+    const curve = [...points].sort((a,b) => a.t-b.t);
+    const first = curve[0], last = curve.at(-1);
+    const width = Math.abs(rim[1].x-rim[0].x);
+    if (width < 4 || last.t-first.t < .065) return null;
+    if (!curve.some(p => Math.hypot(p.x-first.x,p.y-first.y) >= Math.max(4,frameWidth*.012))) return null;
+    const center = {x:(rim[0].x+rim[1].x)/2,y:(rim[0].y+rim[1].y)/2};
+    return {angle:null,height:null,outcome:'判定保留',partial:true,points:curve.length,
+      width,center,direction:Math.sign(last.x-first.x) || 1,curve};
+  }
+
+  return {candidates,measure,observedPath,motion,rimEndpoint};
 })();
 if (typeof module !== 'undefined') module.exports = ShotAnalysis;

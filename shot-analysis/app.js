@@ -124,8 +124,9 @@ function render() {
   $('angle').parentElement.firstElementChild.textContent = projected ? '映像上の角度' : '入射角';
   $('angle').textContent = result?.angle != null ? result.angle.toFixed(1)+'°' : '—';
   $('outcome').textContent = current?.override || (result && projected ? '判定保留' : result?.outcome) || '—';
-  $('height').textContent = result ? result.height.toFixed(2)+' 倍' : '—';
-  $('resultNote').textContent = result ? `${result.points} 点から推定。${result.rejected ? `外れ値 ${result.rejected} 点を除外。` : ''}高さはリング面から頂点までの距離をリング幅で割った値です。` :
+  $('height').textContent = result?.height != null ? result.height.toFixed(2)+' 倍' : '—';
+  $('resultNote').textContent = result?.partial ?
+    `確認できた ${result.points} 点の軌道を表示しています。入射角とアーチ高は算出できませんでした。` : result ? `${result.points} 点から推定。${result.rejected ? `外れ値 ${result.rejected} 点を除外。` : ''}高さはリング面から頂点までの距離をリング幅で割った値です。` :
     '入射角はリングの水平面と下降中の軌道がなす角です。';
   $('overrideWrap').hidden = !result;
   $('override').value = current?.override ?? '';
@@ -191,7 +192,9 @@ function drawOverlay() {
     points.forEach((p,i) => i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y));
     ctx.stroke();
   }
+  if (current.result?.partial) ctx.setLineDash([8*unit,5*unit]);
   line(current.result?.curve ?? [],'#c9fa73');
+  ctx.setLineDash([]);
   line(current.rim,'#ffac79');
   const markers = [[current.rim,'#ffac79'],[current.points,'#c9fa73']];
   if (current.seed) markers.push([[current.seed],'#8ed8ff']);
@@ -223,9 +226,10 @@ $('seed').onclick = () => setMode('seed');
 $('manual').onclick = async () => {
   if (current.rim.length !== 2) { announce('先にリングを指定してください。'); return; }
   if (mode !== 'manual') { setMode('manual'); return; }
-  const result = ShotAnalysis.measure(current.points,current.rim,video.videoWidth);
+  const result = ShotAnalysis.measure(current.points,current.rim,video.videoWidth) ??
+    ShotAnalysis.observedPath(current.points,current.rim,video.videoWidth);
   if (!result) {
-    announce('軌道を推定できませんでした。上昇・頂点・下降で異なる時刻の点を 5 点以上入力してください。同じフレームをタップすると点を修正できます。');
+    announce('異なる時刻でボール中心を 3 点以上入力すると、指定した区間の軌道を表示できます。入射角の推定には上昇・頂点・下降を含む 5 点以上を指定してください。');
     return;
   }
   current.result = result;
@@ -408,7 +412,8 @@ async function track(clip) {
   }
   const t0 = clip.seed.t;
   await seek(t0);
-  const xs = Math.round(clip.seed.x*scale), ys = Math.round(clip.seed.y*scale);
+  const xs = Math.max(0,Math.min(w-1,Math.round(clip.seed.x*scale)));
+  const ys = Math.max(0,Math.min(h-1,Math.round(clip.seed.y*scale)));
   const sample = pixels(), color = [0,0];
   let total = 0;
   for (let y = Math.max(0,ys-1); y <= Math.min(h-1,ys+1); y++) {
@@ -418,12 +423,18 @@ async function track(clip) {
       total += sample[i]+sample[i+1]+sample[i+2];
     }
   }
-  if (!total) return null;
+  if (!total) return {result:null,count:0};
   color[0] /= total; color[1] /= total;
   const rimWidth = Math.abs(clip.rim[0].x-clip.rim[1].x)*scale;
   const rimY = (clip.rim[0].y+clip.rim[1].y)/2*scale;
   const points = [{x:xs,y:ys,t:t0}];
   let radius = Math.max(2.5,rimWidth*.24);
+  const seedRange = Math.ceil(Math.max(10,radius*2.5));
+  const seedBall = ShotAnalysis.candidates(sample,w,h,
+    {left:Math.max(0,xs-seedRange),top:Math.max(0,ys-seedRange),
+      right:Math.min(w-1,xs+seedRange),bottom:Math.min(h-1,ys+seedRange)},color)
+    .find(p => Math.hypot(p.x-xs,p.y-ys) <= p.radius*.8 && p.radius < seedRange*.8);
+  if (seedBall) radius = seedBall.radius;
   let gaps = 0, minY = ys, lastPixels = sample;
   const step = 1/24;
   for (let frame = 1; frame <= 96; frame++) {
@@ -441,15 +452,21 @@ async function track(clip) {
     const nextPixels = pixels();
     const previousPixels = lastPixels;
     lastPixels = nextPixels;
-    const ranked = ShotAnalysis.candidates(nextPixels,w,h,bounds,color)
-      .filter(p => p.radius > radius*.47 && p.radius < radius*1.85)
-      .map(p => {
-        const movement = ShotAnalysis.motion(nextPixels,previousPixels,w,h,p);
-        return {...p, cost:Math.hypot(p.x-px,p.y-py)+Math.abs(p.radius-radius)*3
-          + Math.max(0,20-movement)*.85};
-      })
-      .sort((a,b) => a.cost-b.cost);
-    const best = ranked[0];
+    function rank(candidates, minimumMotion) {
+      return candidates
+        .filter(p => p.radius > radius*.47 && p.radius < radius*1.85)
+        .map(p => {
+          const movement = ShotAnalysis.motion(nextPixels,previousPixels,w,h,p);
+          return {...p, movement, cost:Math.hypot(p.x-px,p.y-py)+Math.abs(p.radius-radius)*3
+            + Math.max(0,20-movement)*.85};
+        })
+        .filter(p => p.movement >= minimumMotion)
+        .sort((a,b) => a.cost-b.cost)[0];
+    }
+    let best = rank(ShotAnalysis.candidates(nextPixels,w,h,bounds,color),0);
+    if (!best || best.cost > range*.89) {
+      best = rank(ShotAnalysis.candidates(nextPixels,w,h,bounds,color,.21),24);
+    }
     if (!best || best.cost > range*.89) {
       if (++gaps > 6) break;
       continue;
@@ -461,8 +478,10 @@ async function track(clip) {
     $('guide').textContent = `ボールを追跡中… ${points.length} 点`;
     if (points.length >= 6 && minY < rimY-rimWidth*.35 && best.y > rimY+rimWidth*.43) break;
   }
-  return ShotAnalysis.measure(points.map(p => ({x:p.x/scale,y:p.y/scale,t:p.t})),
-    clip.rim,video.videoWidth,radius/scale);
+  const observed = points.map(p => ({x:p.x/scale,y:p.y/scale,t:p.t}));
+  const result = ShotAnalysis.measure(observed,clip.rim,video.videoWidth,radius/scale) ??
+    ShotAnalysis.observedPath(observed,clip.rim,video.videoWidth);
+  return {result,count:observed.length};
 }
 
 $('run').onclick = async () => {
@@ -473,9 +492,9 @@ $('run').onclick = async () => {
   lock();
   announce('');
   try {
-    const result = await track(clip);
+    const {result,count} = await track(clip);
     if (!result) {
-      announce('軌道を推定できませんでした。ボールの位置を再指定するか、手動で点を入力してください。');
+      announce(`軌道を作成できませんでした（追跡 ${count} 点）。手を離れた直後で、ボール全体が見えるフレームの中心を選んでください。手動入力では異なる時刻の 3 点から軌道を表示できます。`);
       return;
     }
     clip.result = result;
@@ -503,6 +522,7 @@ $('arcPng').onclick = () => {
   ctx.lineJoin = 'round';
   for (const [points,color,width] of [[curve,'#101410',7],[curve,'#c9fa73',4],[current.rim,'#ffac79',4]]) {
     if (!points.length) continue;
+    ctx.setLineDash(current.result.partial && points === curve ? [8,5] : []);
     ctx.strokeStyle = color;
     ctx.lineWidth = width*video.videoWidth/640;
     ctx.beginPath();
@@ -566,7 +586,7 @@ function drawChart() {
   curves.forEach((curve,i) => {
     const color = palette[i%palette.length];
     ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 2.5;
-    ctx.setLineDash(i >= palette.length ? [7,4+(i%5)] : []);
+    ctx.setLineDash(data[i].result.partial || i >= palette.length ? [7,4+(i%5)] : []);
     curve.forEach((p,j) => j ? ctx.lineTo(X(p.x),Y(p.y)) : ctx.moveTo(X(p.x),Y(p.y)));
     ctx.stroke();
     ctx.setLineDash([]);
@@ -583,7 +603,7 @@ $('export').onclick = () => {
     const r = clip.result;
     if (!r) continue;
     const name = /^[\s]*[=+\-@]/.test(clip.name) ? "'"+clip.name : clip.name;
-    rows.push([name,r.angle?.toFixed(2) ?? '',clip.view === 'oblique' ? '斜め・正面・背面' : '真横に近い',clip.override || (clip.view === 'oblique' ? '判定保留' : r.outcome),r.height.toFixed(3),r.points]);
+    rows.push([name,r.angle?.toFixed(2) ?? '',clip.view === 'oblique' ? '斜め・正面・背面' : '真横に近い',clip.override || (clip.view === 'oblique' ? '判定保留' : r.outcome),r.height?.toFixed(3) ?? '',r.points]);
   }
   const csv = rows.map(row => row.map(value => '"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n');
   const address = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
