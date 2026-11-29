@@ -11,7 +11,10 @@
 <script defer src="./analysis.js"></script>
 <script defer src="./detector.js"></script>
 <script defer src="./tracker.js"></script>
+<script defer src="./vendor/tf.min.js"></script>
+<script defer src="./learning.js"></script>
 <script defer src="./app.js"></script>
+<script defer src="./training-ui.js"></script>
 </head>
 <body>
 <header><div class="brand"><span class="mark" aria-hidden="true">↗</span> シュート軌道ラボ</div><span id="offline" role="status">端末内で分析</span></header>
@@ -36,6 +39,12 @@
 </div>
 <form id="jump" class="jump"><label for="timestamp">移動先（分:秒 または秒）</label><input id="timestamp" type="text" placeholder="例 12:35" required autocomplete="off"><button class="button">移動</button></form>
 <div class="setup">
+<div class="actions learned-actions">
+<button id="detectLearned" class="button" disabled>学習モデルで検出</button>
+<button id="discardLearned" class="button" hidden>検出候補を取り消す</button>
+<a href="#training" class="training-link">動画でモデルを学習</a>
+</div>
+<p id="learnedDetectionStatus" class="learned-note" aria-live="polite"></p>
 <label for="view">撮影方向</label><select id="view"><option value="side">真横に近い</option><option value="oblique">斜め・正面・背面</option></select>
 <p id="guide" aria-live="polite"></p>
 <div class="actions"><button id="calibrate" class="button">リングを指定</button><button id="seed" class="button">ボールを指定</button><button id="assist" class="button">追跡の補助点</button><button id="clearAssist" class="button" hidden>補助点を解除</button><button id="run" class="button primary">自動分析</button><button id="manual" class="button">軌道を手動で入力</button></div>
@@ -51,6 +60,30 @@
 <section class="panel"><div class="section-head"><h2>保存した動画</h2><span id="count">0 本</span></div><div id="list"></div></section>
 </aside>
 </div>
+<section id="training" class="panel training" aria-labelledby="trainingTitle">
+<div class="section-head"><h2 id="trainingTitle">動画で認識モデルを学習</h2></div>
+<div class="training-body">
+<p>分析する動画を選び、再生位置を合わせてからフレームを取り込みます。対象を長方形で囲んで正解例として保存してください。違う位置や明るさの動画を混ぜると、学習に使える情報が増えます。</p>
+<div class="actions">
+<button id="trainingCapture" class="button" disabled>フレームを取り込む</button>
+<label for="trainingKind">囲む対象</label>
+<select id="trainingKind"><option value="ball">ボール</option><option value="rim">リング</option><option value="background">背景（対象なし）</option></select>
+</div>
+<div id="trainingEditor" hidden>
+<p id="trainingFrameLabel"></p>
+<p>対象をドラッグで囲むか、長方形の対角の2点をタップします。リングは左右の内縁と開口部を囲み、ネットやバックボードを外します。同じフレームで両方を登録すると、背景を自動で集めます。背景を手動で登録する場合は、ボールとリングを含まない範囲を選びます。</p>
+<canvas id="trainingCanvas" aria-label="学習用フレームの範囲指定"></canvas>
+<button id="trainingSave" class="button primary" disabled>この正解例を保存</button>
+</div>
+<p id="trainingCount" class="learned-note" aria-live="polite">保存済みの学習例を読み込み中…</p>
+<div class="actions">
+<button id="trainingRun" class="button primary" disabled>モデルを学習する</button>
+<button id="trainingReset" class="button" hidden>モデルを削除</button>
+</div>
+<p id="trainingStatus" class="learned-note" role="status"></p>
+<details id="trainingDetails" hidden><summary>保存した学習例を確認・削除</summary><ul id="trainingList"></ul></details>
+</div>
+</section>
 <section class="panel compare"><div class="section-head"><h2>アーチを比較</h2><button id="export" class="button" disabled>CSV 保存</button></div>
 <p class="note">リング幅を 1 として軌道を重ねます。同じ位置・角度から撮影すると比較しやすくなります。</p>
 <canvas id="chart" width="900" height="300" aria-label="シュート軌道の比較グラフ" role="img"></canvas><div id="legend"></div></section>

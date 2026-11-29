@@ -1,5 +1,5 @@
-const name = 'shot-arc-v5';
-const resources = ['./', './index.html', './style.css', './analysis.js', './detector.js', './tracker.js', './app.js',
+const name = 'shot-arc-v6';
+const resources = ['./', './index.html', './style.css', './analysis.js', './detector.js', './tracker.js', './vendor/tf.min.js', './learning.js', './app.js', './training-ui.js',
   './manifest.webmanifest', './assets/icon-192.png', './assets/icon-512.png', './assets/sample.mp4'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(name).then(cache => cache.addAll(resources)).then(() => self.skipWaiting()));

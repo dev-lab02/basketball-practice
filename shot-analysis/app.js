@@ -4,6 +4,11 @@ const video = $('video'), overlay = $('overlay'), stage = overlay.parentElement;
 const clips = new Map();
 const palette = ['#c9fa73','#ffac79','#8ed8ff','#f7a9e4','#ffdc82','#acb1ff'];
 let current, url, mode, busy = false, database;
+let learnedSuggestion;
+
+function learnedModel() {
+  return window.ShotTraining?.getModel() ?? null;
+}
 
 function announce(message) {
   $('notice').textContent = message;
@@ -54,6 +59,7 @@ function lock(value = true) {
   busy = value;
   for (const id of ['demo','files','transient','play','back','time','forward','override','view','timestamp']) $(id).disabled = value;
   render();
+  window.dispatchEvent(new Event('shot-workspace-changed'));
 }
 
 async function addFiles(files) {
@@ -89,6 +95,7 @@ $('demo').onclick = async () => {
 function select(clip) {
   current = clip;
   mode = undefined;
+  learnedSuggestion = undefined;
   window.clearTimeout(seekTimer);
   video.pause();
   if (url) URL.revokeObjectURL(url);
@@ -98,6 +105,30 @@ function select(clip) {
   $('clock').value = '0.00 秒';
   $('timestamp').value = '';
   render();
+  window.dispatchEvent(new Event('shot-workspace-changed'));
+}
+
+function updateLearnedControls() {
+  const button = $('detectLearned'), discard = $('discardLearned'), note = $('learnedDetectionStatus');
+  if (!button) return;
+  const model = learnedModel();
+  button.disabled = !current || !model || busy || video.seeking || video.readyState < 2;
+  button.textContent = learnedSuggestion ? '検出候補を確定' : '学習モデルで検出';
+  if (discard) {
+    discard.hidden = !learnedSuggestion;
+    discard.disabled = busy;
+  }
+  if (note) {
+    const detected = [learnedSuggestion?.rim && 'リング',learnedSuggestion?.ball && 'ボール'].filter(Boolean);
+    note.textContent = learnedSuggestion ? `${detected.join('・')}の候補を確認してください。青い印が実際の位置と合う場合に確定できます。` :
+      model ? 'リリース直後のフレームで候補を検出できます。' : '端末でモデルを学習すると、ここから候補を検出できます。';
+  }
+}
+
+function dismissLearned() {
+  learnedSuggestion = undefined;
+  updateLearnedControls();
+  drawOverlay();
 }
 
 function render() {
@@ -106,6 +137,7 @@ function render() {
   $('clipName').textContent = current?.name ?? '動画未選択';
   overlay.classList.toggle('active', Boolean(mode && !busy));
   const ready = video.readyState >= 2 && Number.isFinite(video.duration) && !busy;
+  updateLearnedControls();
   for (const id of ['calibrate','seed','manual']) $(id).disabled = !ready;
   $('run').disabled = !ready || current?.rim.length !== 2 || !current?.seed;
   $('assist').disabled = !ready || !current?.seed;
@@ -212,6 +244,26 @@ function drawOverlay() {
       ctx.fill();
     }
   }
+  if (learnedSuggestion) {
+    ctx.setLineDash([7*unit,5*unit]);
+    if (learnedSuggestion.rim) {
+      line(learnedSuggestion.rim,'#8ed8ff');
+      for (const p of learnedSuggestion.rim) {
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,5*unit,0,Math.PI*2);
+        ctx.stroke();
+      }
+    }
+    if (learnedSuggestion.ball) {
+      const {x,y,radius} = learnedSuggestion.ball;
+      ctx.strokeStyle = '#8ed8ff';
+      ctx.lineWidth = 3*unit;
+      ctx.beginPath();
+      ctx.arc(x,y,Math.max(radius,5*unit),0,Math.PI*2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
 }
 
 $('view').onchange = async event => {
@@ -223,10 +275,102 @@ $('view').onchange = async event => {
 
 function setMode(next) {
   video.pause();
+  learnedSuggestion = undefined;
   mode = next;
   announce('');
   render();
 }
+
+function validDetection(box, width, height, kind, minScore) {
+  const {x,y,width:w,height:h,score} = box;
+  if (![x,y,w,h,score].every(Number.isFinite) || score < minScore || w < 2 || h < 2 ||
+      x-w/2 < 0 || y-h/2 < 0 || x+w/2 > width || y+h/2 > height) return false;
+  return kind === 'ball' ? Math.max(w,h)/Math.min(w,h) <= 1.9 :
+    w >= width*.012 && w >= h*.7;
+}
+
+async function ballProposal(model, image, context, time) {
+  if (time >= video.duration-.08) return null;
+  const {width,height} = image;
+  const candidates = (await model.predict(image,{kind:'ball',minScore:.70,limit:24}))
+    .filter(box => validDetection(box,width,height,'ball',.70));
+  if (!candidates.length) return null;
+  let nextFrame;
+  try {
+    await seek(time+.065);
+    context.drawImage(video,0,0,width,height);
+    nextFrame = context.getImageData(0,0,width,height).data;
+  } catch {
+    // A still frame can also supply a proposal when the video cannot advance.
+  } finally {
+    await seek(time);
+  }
+  const moving = nextFrame ? candidates.map(box => {
+    const radius = (box.width+box.height)/4;
+    const motion = ShotAnalysis.motion(nextFrame,image.data,width,height,{x:box.x,y:box.y,radius});
+    return {box,motion,rank:box.score+Math.min(.4,Math.max(0,motion-9)/86)};
+  }).filter(item => item.motion >= 12).sort((a,b) => b.rank-a.rank) : [];
+  return moving[0]?.box ?? candidates.find(box => box.score >= .78);
+}
+
+const learnedButton = $('detectLearned');
+if (learnedButton) learnedButton.onclick = async () => {
+  const model = learnedModel(), clip = current;
+  if (!clip || busy || !model || video.seeking || video.readyState < 2) return;
+  video.pause();
+  clearTimeout(seekTimer);
+  if (learnedSuggestion) {
+    if (learnedSuggestion.rim) clip.rim = learnedSuggestion.rim;
+    if (learnedSuggestion.ball) {
+      const {x,y,t} = learnedSuggestion.ball;
+      clip.seed = {x,y,t};
+      if (clip.assist && (clip.assist.t < t+.12 || clip.assist.t > t+4)) delete clip.assist;
+    }
+    clip.result = clip.override = undefined;
+    setMode(undefined);
+    announce('検出候補を確定しました。リングとリリース位置がそろうと自動分析できます。');
+    await persist(clip);
+    return;
+  }
+  mode = undefined;
+  lock();
+  announce('');
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1,720/Math.max(video.videoWidth,video.videoHeight));
+    const w = canvas.width = Math.round(video.videoWidth*scale);
+    const h = canvas.height = Math.round(video.videoHeight*scale);
+    const scaleX = video.videoWidth/w, scaleY = video.videoHeight/h;
+    const context = canvas.getContext('2d',{willReadFrequently:true});
+    context.drawImage(video,0,0,w,h);
+    const image = context.getImageData(0,0,w,h);
+    const t = video.currentTime;
+    const ringBox = (await model.predict(image,{kind:'rim',minScore:.78,limit:5}))
+      .find(box => validDetection(box,w,h,'rim',.78));
+    const ballBox = await ballProposal(model,image,context,t);
+    const rim = ringBox ? [
+      {x:(ringBox.x-ringBox.width/2)*scaleX,y:ringBox.y*scaleY,t},
+      {x:(ringBox.x+ringBox.width/2)*scaleX,y:ringBox.y*scaleY,t}
+    ] : null;
+    const ball = ballBox ? {x:ballBox.x*scaleX,y:ballBox.y*scaleY,t,
+      radius:(ballBox.width*scaleX+ballBox.height*scaleY)/4} : null;
+    if (!rim && !ball) {
+      announce('このフレームでは候補が見つかりませんでした。別のフレームを試すか、リングとボールの位置を画面上で指定してください。');
+      return;
+    }
+    learnedSuggestion = {rim,ball};
+  } catch {
+    announce('学習モデルで検出できませんでした。リングとボールは画面上で指定できます。');
+  } finally { lock(false); }
+};
+if ($('discardLearned')) $('discardLearned').onclick = dismissLearned;
+window.addEventListener('shot-model-changed',dismissLearned);
+window.ShotWorkspace = {
+  getSelected: () => current ? {id:current.id,name:current.name} : null,
+  isBusy: () => busy,
+  setTrainingBusy: value => lock(value)
+};
+
 $('calibrate').onclick = () => setMode('ring-left');
 $('seed').onclick = () => setMode('seed');
 $('assist').onclick = () => setMode(mode === 'assist' ? undefined : 'assist');
@@ -371,6 +515,12 @@ video.ontimeupdate = () => {
   $('clock').value = video.currentTime.toFixed(2)+' 秒';
 };
 video.onplay = video.onpause = () => { $('play').textContent = video.paused ? '再生' : '一時停止'; };
+video.addEventListener('play',() => { if (learnedSuggestion) dismissLearned(); });
+video.addEventListener('seeking',() => {
+  if (learnedSuggestion) dismissLearned();
+  else updateLearnedControls();
+});
+video.addEventListener('seeked',updateLearnedControls);
 $('play').onclick = () => {
   if (video.paused) video.play().catch(() => announce('動画を再生できませんでした。'));
   else video.pause();
@@ -486,6 +636,7 @@ async function track(clip) {
     samples.push(assist.t);
     samples.sort((a,b) => a-b);
   }
+  let model = learnedModel();
   let previous = sample;
   for (const [index,time] of samples.entries()) {
     const isAssist = assist && time === assist.t;
@@ -503,8 +654,32 @@ async function track(clip) {
       }
       if (!centers.length) break;
       const margin = Math.max(Math.max(w,h)*.092,radius*5);
-      const candidates = ShotDetector.detect(frame,previous,w,h,boundsAround(centers,margin),
-        {color,radius,centers});
+      const bounds = boundsAround(centers,margin);
+      const candidates = ShotDetector.detect(frame,previous,w,h,bounds,{color,radius,centers});
+      const reliable = candidates.some(p => p.motion >= 25 && p.colorDistance < .14 && p.shape > .55);
+      if (model && index % (reliable ? 6 : 3) === 0) {
+        try {
+          const boxes = await model.predict({data:frame,width:w,height:h},
+            {kind:'ball',bounds,size:radius*3,minScore:.8,limit:4});
+          for (const box of boxes) {
+            if (!validDetection(box,w,h,'ball',.8)) continue;
+            const point = {x:box.x,y:box.y,radius:(box.width+box.height)/4};
+            if (!centers.some(center => Math.hypot(point.x-center.x,point.y-center.y) <= margin) ||
+                point.radius < radius*.38 || point.radius > radius*2.6) continue;
+            point.motion = ShotAnalysis.motion(frame,previous,w,h,point);
+            if (point.motion < 13) continue;
+            point.colorDistance = .10+(1-box.score)*.30;
+            point.shape = box.score*Math.min(box.width,box.height)/Math.max(box.width,box.height);
+            const nearby = candidates.findIndex(p => Math.hypot(p.x-point.x,p.y-point.y) < point.radius*.55);
+            if (nearby < 0) candidates.push(point);
+            else if (point.shape > candidates[nearby].shape && candidates[nearby].colorDistance > .18) {
+              candidates[nearby] = point;
+            }
+          }
+        } catch {
+          model = null;
+        }
+      }
       tracker.advance(time,candidates.map(p => ({...p,x:p.x/scaleX,y:p.y/scaleY,radius:p.radius/scaleX})));
     }
     previous = frame;
@@ -519,6 +694,7 @@ async function track(clip) {
 $('run').onclick = async () => {
   const clip = current;
   mode = undefined;
+  learnedSuggestion = undefined;
   video.pause();
   clearTimeout(seekTimer);
   lock();
