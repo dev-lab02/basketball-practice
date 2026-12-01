@@ -1,9 +1,10 @@
 import { relativePoint, entryAngle } from './analysis.mjs';
-import { trackShot } from './auto-track.mjs';
+import { analyzeShot } from './auto-track.mjs';
 
 const $ = id => document.getElementById(id);
 const video = $('video');
 const palette = ['#285e48', '#b24c2d', '#526ba1', '#856028', '#7d4f8b'];
+const outcomeOf = shot => shot.manualOutcome ?? shot.outcome;
 const outcomeLabels = { made: '成功', miss: '失敗', '': '未判定' };
 let showingDemo = true;
 let mode = 'lines';
@@ -84,7 +85,7 @@ function renderChart(series) {
       svg('path', {
         d: path,
         fill: 'none', stroke: shot.color, 'stroke-width': 2.6, 'stroke-linejoin': 'round',
-        'stroke-dasharray': shot.outcome === 'miss' ? '7 4' : 'none',
+        'stroke-dasharray': outcomeOf(shot) === 'miss' ? '7 4' : 'none',
       }, chart);
     } else {
       for (const point of points) svg('circle', {
@@ -103,8 +104,8 @@ function render() {
     return { shot, points, angle: entryAngle(points, shot.auto ? 20 : Infinity) };
   });
   const active = all.filter(({ shot }) => shot.shown);
-  const judged = active.filter(({ shot }) => shot.outcome);
-  const made = judged.filter(({ shot }) => shot.outcome === 'made').length;
+  const judged = active.filter(({ shot }) => outcomeOf(shot));
+  const made = judged.filter(({ shot }) => outcomeOf(shot) === 'made').length;
   const angles = active.map(({ angle }) => angle).filter(angle => angle != null);
   $('total').textContent = active.length;
   $('rate').textContent = judged.length ? Math.round(100 * made / judged.length) + '%' : '—';
@@ -141,8 +142,11 @@ function render() {
     const details = document.createElement('span');
     details.className = 'detail';
     const outcome = document.createElement('span');
-    outcome.className = 'badge ' + shot.outcome;
-    outcome.textContent = outcomeLabels[shot.outcome];
+    const result = outcomeOf(shot);
+    outcome.className = 'badge ' + result;
+    outcome.textContent = shot.auto && shot.manualOutcome == null
+      ? (result ? outcomeLabels[result] + '（自動）' : '判定保留')
+      : outcomeLabels[result];
     details.append(outcome, ' ・ ' + angleText(angle));
     info.append(name, details);
     row.append(toggle, info);
@@ -208,7 +212,6 @@ function openShot(shot) {
   manualEdit = false;
   $('editor').hidden = false;
   $('edit-title').textContent = shot.name;
-  $('outcome').value = shot.outcome;
   $('fps').value = shot.fps;
   $('notice').hidden = true;
   objectUrl = URL.createObjectURL(shot.file);
@@ -228,17 +231,19 @@ function updateEditor() {
   if (!current) return;
   const ready = video.readyState >= 2 && !video.seeking;
   const paused = video.paused;
-  $('edit-status').textContent = tracking ? 'ボールを追跡中… ' + tracking.percent + '%' : video.error ? 'この動画は再生できません。H.264 の MP4 動画をお試しください。'
+  $('edit-status').textContent = tracking ? (tracking.percent == null ? 'リングを認識中…' : 'ボールを追跡中… ' + tracking.percent + '%') : video.error ? 'この動画は再生できません。H.264 の MP4 動画をお試しください。'
     : !ready ? '動画を読み込み中…'
       : rimDraft ? (rimDraft.length ? 'リングの反対側の端をタップ' : 'リングの片側の端をタップ')
-        : current.rim.length !== 2 ? '先にリングの左右の端を設定してください。'
-          : current.autoMessage ?? ('ボールを自動追跡できます。 ・ ' + current.points.size + ' 点を記録済み');
+        : current.autoMessage ?? '「自動分析」でリング、ボール、成否をまとめて分析します。';
   $('play').textContent = paused ? '再生' : '一時停止';
   for (const id of ['play', 'prev', 'next', 'rim', 'ball', 'seek', 'fps']) {
     $(id).disabled = Boolean(tracking) || (!ready && id !== 'seek') || !Number.isFinite(video.duration);
   }
-  $('auto').disabled = !tracking && (!ready || current.rim.length !== 2 || Boolean(rimDraft) || !Number.isFinite(video.duration));
-  $('auto').textContent = tracking ? '追跡を中止' : 'ボールを自動追跡';
+  $('auto').disabled = !tracking && (!ready || Boolean(rimDraft) || !Number.isFinite(video.duration));
+  $('auto').textContent = tracking ? '分析を中止' : '自動分析';
+  $('outcome').disabled = Boolean(tracking);
+  $('outcome').options[0].textContent = '自動判定：' + (current.auto && !current.outcome ? '保留' : outcomeLabels[current.outcome]);
+  $('outcome').value = current.manualOutcome ?? 'auto';
   $('undo').disabled = Boolean(tracking) || (history.length === 0 && !rimDraft?.length);
   $('ball').setAttribute('aria-pressed', manualEdit);
   $('rim').setAttribute('aria-pressed', rimDraft !== null);
@@ -293,7 +298,10 @@ function step(direction) {
 $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 $('fps').onchange = () => { current.fps = Number($('fps').value); };
-$('outcome').onchange = () => { current.outcome = $('outcome').value; render(); };
+$('outcome').onchange = () => {
+  current.manualOutcome = $('outcome').value === 'auto' ? undefined : $('outcome').value;
+  refresh();
+};
 $('rim').onclick = () => {
   video.pause();
   manualEdit = false;
@@ -313,31 +321,39 @@ $('auto').onclick = async () => {
     return;
   }
   const shot = current;
-  if (!shot || shot.rim.length !== 2 || video.readyState < 2) return;
+  if (!shot || video.readyState < 2) return;
   video.pause();
   manualEdit = false;
-  const job = { controller: new AbortController(), restore: video.currentTime, percent: 0 };
+  const manualRim = shot.rimManual ? shot.rim : null;
+  const job = { controller: new AbortController(), restore: video.currentTime, percent: manualRim ? 0 : null };
   tracking = job;
   updateEditor();
   try {
-    const points = await trackShot(video, shot.rim, job.controller.signal, fraction => {
+    const { rim, points, outcome } = await analyzeShot(video, manualRim, job.controller.signal, fraction => {
       job.percent = Math.floor(fraction * 100);
       updateEditor();
     });
     if (tracking !== job) return;
-    if (points.length) {
-      const previous = { points: shot.points, auto: shot.auto, autoMessage: shot.autoMessage };
-      history.push(() => Object.assign(shot, previous));
-      shot.points = new Map(points.map(point => [point.time, point]));
-      shot.auto = true;
-      const inferred = points.filter(point => point.inferred).length;
-      shot.autoMessage = '0.02秒間隔で ' + points.length + ' 点を記録（補間 ' + inferred + ' 点）';
-    } else {
-      shot.autoMessage = 'シュート軌道を検出できませんでした。ボールが見える1シュート分の短い動画をお試しください。';
+    if (!rim) {
+      shot.autoMessage = 'リングを認識できませんでした。「リング両端を設定」で指定してから再分析してください。';
+      return;
     }
+    const previous = {
+      rim: shot.rim, points: shot.points, auto: shot.auto, outcome: shot.outcome, autoMessage: shot.autoMessage,
+    };
+    history.push(() => Object.assign(shot, previous));
+    shot.rim = rim;
+    shot.points = new Map(points.map(point => [point.time, point]));
+    shot.auto = true;
+    shot.outcome = outcome;
+    const rimStatus = manualRim ? '手動で指定したリング' : 'リングを自動認識';
+    const inferred = points.filter(point => point.inferred).length;
+    shot.autoMessage = points.length
+      ? rimStatus + ' ・ 0.02秒間隔で ' + points.length + ' 点（補間 ' + inferred + ' 点）'
+      : rimStatus + ' ・ ボールの軌道を検出できませんでした。';
   } catch {
     if (tracking === job) shot.autoMessage = job.controller.signal.aborted
-      ? '追跡を中止しました。'
+      ? '分析を中止しました。'
       : '動画を分析できませんでした。H.264のMP4でお試しください。';
   } finally {
     if (tracking === job) {
@@ -369,9 +385,12 @@ $('overlay').onclick = event => {
     }
     rimDraft.push({ x, y });
     if (rimDraft.length === 2) {
-      const previous = shot.rim;
-      history.push(() => { shot.rim = previous; });
+      const previous = { rim: shot.rim, rimManual: shot.rimManual, outcome: shot.outcome, autoMessage: shot.autoMessage };
+      history.push(() => Object.assign(shot, previous));
       shot.rim = rimDraft;
+      shot.rimManual = true;
+      shot.outcome = '';
+      shot.autoMessage = 'リングの両端を設定しました。「自動分析」で軌道と成否を分析できます。';
       rimDraft = null;
     }
   } else {
@@ -379,11 +398,14 @@ $('overlay').onclick = event => {
     const nearest = shot.auto ? [...shot.points.keys()].find(key => Math.abs(key - time) <= 10) : undefined;
     const key = nearest ?? time;
     const previous = shot.points.get(key);
+    const previousOutcome = shot.outcome;
     history.push(() => {
+      shot.outcome = previousOutcome;
       if (previous) shot.points.set(key, previous);
       else shot.points.delete(key);
     });
     shot.points.set(key, { x, y, time: key });
+    shot.outcome = '';
   }
   refresh();
 };

@@ -1,3 +1,6 @@
+import { judgeOutcome } from './analysis.mjs';
+import { findRimCandidates, selectRim } from './rim-detection.mjs';
+
 const sampleMs = 20;
 const maxGapMs = 80;
 const orange = [0.59, 0.31];
@@ -48,7 +51,7 @@ export function samplePath(points) {
   return samples;
 }
 
-export async function trackShot(video, rim, signal, progress) {
+export async function analyzeShot(video, rim, signal, progress) {
   const scale = Math.min(1, 540 / Math.max(video.videoWidth, video.videoHeight));
   const canvas = document.createElement('canvas');
   const width = canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
@@ -56,7 +59,21 @@ export async function trackShot(video, rim, signal, progress) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const scaleX = width / video.videoWidth;
   const scaleY = height / video.videoHeight;
-  const ring = rim.map(point => ({ x: point.x * scaleX, y: point.y * scaleY }));
+  function readFrame() {
+    context.drawImage(video, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height).data;
+  }
+  let ring = rim?.map(point => ({ x: point.x * scaleX, y: point.y * scaleY }));
+  if (!ring) {
+    const frames = [];
+    for (const fraction of [0.05, 0.45, 0.85]) {
+      await seek(video, video.duration * fraction, signal);
+      frames.push(findRimCandidates(readFrame(), width, height));
+    }
+    ring = selectRim(frames);
+    if (!ring) return { rim: null, points: [], outcome: '' };
+  }
+  const detectedRim = rim ?? ring.map(point => ({ x: point.x / scaleX, y: point.y / scaleY }));
   const rimWidth = Math.abs(ring[0].x - ring[1].x);
   const radius = Math.max(2.5, rimWidth * 0.24);
   const step = sampleMs / 1000;
@@ -74,19 +91,18 @@ export async function trackShot(video, rim, signal, progress) {
       const ringDistance = Math.abs(last.x - measurement.center.x);
       const towardRim = Math.abs(points[0].x - measurement.center.x) - ringDistance;
       if (towardRim < rimWidth * 0.5 || ringDistance > Math.max(width * 0.34, rimWidth * 4)) return null;
-      return { ...measurement, observed: points };
+      return { ...measurement, observed: points, ballRadius };
     });
     if (!result) return;
     const score = result.points - result.error / Math.max(1, radius / 2) +
       (result.angle == null ? 0 : 10);
-    if (!best || score > best.score) best = { score, points: result.observed };
+    if (!best || score > best.score) best = { score, result };
   }
 
   for (let time = 0; time < end; time += sampleMs) {
     await seek(video, time / 1000, signal);
     signal.throwIfAborted();
-    context.drawImage(video, 0, 0, width, height);
-    const frame = context.getImageData(0, 0, width, height).data;
+    const frame = readFrame();
     const t = time / 1000;
     if (previous) {
       const centers = active.flatMap(({ tracker }) => tracker.predictions(t).slice(0, 2));
@@ -119,10 +135,14 @@ export async function trackShot(video, rim, signal, progress) {
     if (time % 200 === 0) progress(time / end);
   }
   active.forEach(evaluate);
-  if (!best) return [];
-  return samplePath(best.points.map(point => ({
+  if (!best) return { rim: detectedRim, points: [], outcome: '' };
+  const { observed, ballRadius, error } = best.result;
+  const outcome = judgeOutcome(observed.map(point => ({ ...point, time: Math.round(point.t * 1000) })),
+    ring, ballRadius, error);
+  const points = samplePath(observed.map(point => ({
     x: point.x / scaleX,
     y: point.y / scaleY,
     time: Math.round(point.t * 1000),
   })));
+  return { rim: detectedRim, points, outcome };
 }
