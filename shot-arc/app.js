@@ -1,4 +1,5 @@
 import { relativePoint, entryAngle } from './analysis.mjs';
+import { trackShot } from './auto-track.mjs';
 
 const $ = id => document.getElementById(id);
 const video = $('video');
@@ -7,8 +8,10 @@ const outcomeLabels = { made: '成功', miss: '失敗', '': '未判定' };
 let showingDemo = true;
 let mode = 'lines';
 let current;
+let tracking;
 let objectUrl;
 let rimDraft = null;
+let manualEdit = false;
 let history = [];
 let shots = [0, 1, 2].map((index) => ({
   name: 'サンプル ' + (index + 1),
@@ -30,7 +33,7 @@ function svg(tag, attributes, parent) {
 }
 
 const sorted = shot => [...shot.points.values()].sort((a, b) => a.time - b.time);
-const data = shot => shot.demo ?? (shot.rim.length === 2 ? sorted(shot).map(point => relativePoint(point, shot.rim)) : []);
+const data = shot => shot.demo ?? (shot.rim.length === 2 ? sorted(shot).map(point => ({ ...point, ...relativePoint(point, shot.rim) })) : []);
 const angleText = angle => angle == null ? '—' : angle.toFixed(1) + '°';
 
 function renderChart(series) {
@@ -74,13 +77,20 @@ function renderChart(series) {
   label('リング幅を 1 とした相対距離', { x: 366, y: 334, 'text-anchor': 'middle' });
   for (const { shot, points } of series) {
     if (mode === 'lines' && points.length > 1) {
-      svg('polyline', {
-        points: points.map(point => x(point.x) + ',' + y(point.y)).join(' '),
+      const path = points.map((point, index) => {
+        const separated = index === 0 || (shot.auto && point.time - points[index - 1].time > 40);
+        return (separated ? 'M' : 'L') + x(point.x) + ',' + y(point.y);
+      }).join(' ');
+      svg('path', {
+        d: path,
         fill: 'none', stroke: shot.color, 'stroke-width': 2.6, 'stroke-linejoin': 'round',
         'stroke-dasharray': shot.outcome === 'miss' ? '7 4' : 'none',
       }, chart);
     } else {
-      for (const point of points) svg('circle', { cx: x(point.x), cy: y(point.y), r: 3, fill: shot.color }, chart);
+      for (const point of points) svg('circle', {
+        cx: x(point.x), cy: y(point.y), r: 3,
+        fill: point.inferred ? '#fffefa' : shot.color, stroke: shot.color,
+      }, chart);
     }
   }
   line(x(-0.5), y(0), x(0.5), y(0), '#413628', { 'stroke-width': 4, 'stroke-linecap': 'round' });
@@ -90,7 +100,7 @@ function renderChart(series) {
 function render() {
   const all = shots.map(shot => {
     const points = data(shot);
-    return { shot, points, angle: entryAngle(points) };
+    return { shot, points, angle: entryAngle(points, shot.auto ? 20 : Infinity) };
   });
   const active = all.filter(({ shot }) => shot.shown);
   const judged = active.filter(({ shot }) => shot.outcome);
@@ -103,6 +113,7 @@ function render() {
   $('angle-count').textContent = '算出 ' + angles.length + ' 本';
   $('shot-description').textContent = showingDemo ? 'サンプルデータを表示中' : 'チェックしたショットを比較';
   renderChart(active);
+  $('estimates').hidden = mode !== 'dots' || !active.some(({ points }) => points.some(point => point.inferred));
   $('legend').replaceChildren(...active.map(({ shot }) => {
     const item = document.createElement('span');
     const key = document.createElement('span');
@@ -177,7 +188,11 @@ $('files').onchange = event => {
 };
 
 function releaseVideo() {
-  if (current) current.time = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  if (tracking) {
+    if (current) current.time = tracking.restore;
+    tracking.controller.abort();
+    tracking = undefined;
+  } else if (current) current.time = Number.isFinite(video.currentTime) ? video.currentTime : 0;
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -190,6 +205,7 @@ function openShot(shot) {
   current = shot;
   history = shot.history;
   rimDraft = null;
+  manualEdit = false;
   $('editor').hidden = false;
   $('edit-title').textContent = shot.name;
   $('outcome').value = shot.outcome;
@@ -212,14 +228,19 @@ function updateEditor() {
   if (!current) return;
   const ready = video.readyState >= 2 && !video.seeking;
   const paused = video.paused;
-  $('edit-status').textContent = video.error ? 'この動画は再生できません。H.264 の MP4 動画をお試しください。'
+  $('edit-status').textContent = tracking ? 'ボールを追跡中… ' + tracking.percent + '%' : video.error ? 'この動画は再生できません。H.264 の MP4 動画をお試しください。'
     : !ready ? '動画を読み込み中…'
       : rimDraft ? (rimDraft.length ? 'リングの反対側の端をタップ' : 'リングの片側の端をタップ')
-        : 'ボールの中心をタップ ・ ' + current.points.size + ' 点を記録済み';
+        : current.rim.length !== 2 ? '先にリングの左右の端を設定してください。'
+          : current.autoMessage ?? ('ボールを自動追跡できます。 ・ ' + current.points.size + ' 点を記録済み');
   $('play').textContent = paused ? '再生' : '一時停止';
-  for (const id of ['play', 'prev', 'next', 'rim', 'ball', 'seek']) $(id).disabled = !ready && id !== 'seek' || !Number.isFinite(video.duration);
-  $('undo').disabled = history.length === 0 && !rimDraft?.length;
-  $('ball').setAttribute('aria-pressed', rimDraft === null);
+  for (const id of ['play', 'prev', 'next', 'rim', 'ball', 'seek', 'fps']) {
+    $(id).disabled = Boolean(tracking) || (!ready && id !== 'seek') || !Number.isFinite(video.duration);
+  }
+  $('auto').disabled = !tracking && (!ready || current.rim.length !== 2 || Boolean(rimDraft) || !Number.isFinite(video.duration));
+  $('auto').textContent = tracking ? '追跡を中止' : 'ボールを自動追跡';
+  $('undo').disabled = Boolean(tracking) || (history.length === 0 && !rimDraft?.length);
+  $('ball').setAttribute('aria-pressed', manualEdit);
   $('rim').setAttribute('aria-pressed', rimDraft !== null);
   if (Number.isFinite(video.duration)) {
     $('seek').max = video.duration;
@@ -228,7 +249,8 @@ function updateEditor() {
   $('time').textContent = video.currentTime.toFixed(3) + ' 秒';
   const overlay = $('overlay');
   overlay.replaceChildren();
-  if (!video.videoWidth || !paused) return;
+  overlay.classList.toggle('marking', !tracking && (rimDraft !== null || manualEdit));
+  if (!video.videoWidth || !paused || tracking) return;
   overlay.setAttribute('viewBox', '0 0 ' + video.videoWidth + ' ' + video.videoHeight);
   const radius = video.videoWidth / 160;
   const rim = rimDraft?.length ? rimDraft : current.rim;
@@ -248,7 +270,9 @@ video.onloadedmetadata = () => {
   if (current?.time) video.currentTime = Math.min(current.time, video.duration);
   updateEditor();
 };
-for (const name of ['loadeddata', 'seeking', 'seeked', 'timeupdate', 'play', 'pause', 'ended', 'error']) video.addEventListener(name, updateEditor);
+for (const name of ['loadeddata', 'seeking', 'seeked', 'timeupdate', 'play', 'pause', 'ended', 'error']) {
+  video.addEventListener(name, () => { if (!tracking) updateEditor(); });
+}
 $('play').onclick = async () => {
   if (!video.paused) video.pause();
   else {
@@ -270,8 +294,59 @@ $('prev').onclick = () => step(-1);
 $('next').onclick = () => step(1);
 $('fps').onchange = () => { current.fps = Number($('fps').value); };
 $('outcome').onchange = () => { current.outcome = $('outcome').value; render(); };
-$('rim').onclick = () => { video.pause(); rimDraft = []; updateEditor(); };
-$('ball').onclick = () => { video.pause(); rimDraft = null; updateEditor(); };
+$('rim').onclick = () => {
+  video.pause();
+  manualEdit = false;
+  rimDraft = [];
+  updateEditor();
+};
+$('ball').onclick = () => {
+  video.pause();
+  rimDraft = null;
+  manualEdit = true;
+  current.autoMessage = '修正するコマでボールの中心をタップしてください。';
+  updateEditor();
+};
+$('auto').onclick = async () => {
+  if (tracking) {
+    tracking.controller.abort();
+    return;
+  }
+  const shot = current;
+  if (!shot || shot.rim.length !== 2 || video.readyState < 2) return;
+  video.pause();
+  manualEdit = false;
+  const job = { controller: new AbortController(), restore: video.currentTime, percent: 0 };
+  tracking = job;
+  updateEditor();
+  try {
+    const points = await trackShot(video, shot.rim, job.controller.signal, fraction => {
+      job.percent = Math.floor(fraction * 100);
+      updateEditor();
+    });
+    if (tracking !== job) return;
+    if (points.length) {
+      const previous = { points: shot.points, auto: shot.auto, autoMessage: shot.autoMessage };
+      history.push(() => Object.assign(shot, previous));
+      shot.points = new Map(points.map(point => [point.time, point]));
+      shot.auto = true;
+      const inferred = points.filter(point => point.inferred).length;
+      shot.autoMessage = '0.02秒間隔で ' + points.length + ' 点を記録（補間 ' + inferred + ' 点）';
+    } else {
+      shot.autoMessage = 'シュート軌道を検出できませんでした。ボールが見える1シュート分の短い動画をお試しください。';
+    }
+  } catch {
+    if (tracking === job) shot.autoMessage = job.controller.signal.aborted
+      ? '追跡を中止しました。'
+      : '動画を分析できませんでした。H.264のMP4でお試しください。';
+  } finally {
+    if (tracking === job) {
+      tracking = undefined;
+      video.currentTime = job.restore;
+      refresh();
+    }
+  }
+};
 $('undo').onclick = () => {
   if (rimDraft?.length) rimDraft.pop();
   else history.pop()?.();
@@ -279,7 +354,7 @@ $('undo').onclick = () => {
 };
 
 $('overlay').onclick = event => {
-  if (!current || video.readyState < 2 || video.seeking || !video.paused) return;
+  if (!current || tracking || (!rimDraft && !manualEdit) || video.readyState < 2 || video.seeking || !video.paused) return;
   const overlay = $('overlay');
   const matrix = overlay.getScreenCTM();
   if (!matrix) return;
@@ -301,12 +376,14 @@ $('overlay').onclick = event => {
     }
   } else {
     const time = Math.round(video.currentTime * 1000);
-    const previous = shot.points.get(time);
+    const nearest = shot.auto ? [...shot.points.keys()].find(key => Math.abs(key - time) <= 10) : undefined;
+    const key = nearest ?? time;
+    const previous = shot.points.get(key);
     history.push(() => {
-      if (previous) shot.points.set(time, previous);
-      else shot.points.delete(time);
+      if (previous) shot.points.set(key, previous);
+      else shot.points.delete(key);
     });
-    shot.points.set(time, { x, y, time });
+    shot.points.set(key, { x, y, time: key });
   }
   refresh();
 };

@@ -1,5 +1,5 @@
-const cacheName = 'court-trace-lite-v1';
-const assets = ['./', './index.html', './style.css', './app.js', './analysis.mjs'];
+const cacheName = 'court-trace-lite-v2';
+const assets = ['./', './index.html', './style.css', './app.js', './analysis.mjs', './auto-track.mjs', '../shot-analysis/detector.js', '../shot-analysis/tracker.js', '../shot-analysis/analysis.js'];
 const urls = new Set(assets.map(path => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', event => {

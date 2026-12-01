@@ -8,10 +8,11 @@ export function relativePoint(point, rim) {
   return { x: (x * dx + y * dy) / widthSquared, y: (x * dy - y * dx) / widthSquared };
 }
 
-export function entryAngle(points) {
+export function entryAngle(points, maxGapMs = Infinity) {
   for (let i = 1; i < points.length; i++) {
     const before = points[i - 1];
     const after = points[i];
+    if (after.time - before.time > maxGapMs) continue;
     if (before.y <= 0 || after.y > 0 || Math.abs(after.y - before.y) > 1) continue;
     const fraction = before.y / (before.y - after.y);
     const crossing = before.x + fraction * (after.x - before.x);

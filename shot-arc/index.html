@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#f5f4ee">
 <title>SHOT ARC | シュート分析</title>
 <link rel="stylesheet" href="./style.css">
+<script defer src="../shot-analysis/detector.js"></script>
+<script defer src="../shot-analysis/tracker.js"></script>
+<script defer src="../shot-analysis/analysis.js"></script>
 <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -21,7 +24,7 @@
 <div class="dashboard">
 <section class="card plot"><div class="card-head"><div><h2>軌道の比較</h2><p>リング中心を基準に重ね合わせ</p></div><div class="switch" aria-label="グラフ表示"><button id="lines" aria-pressed="true">ライン</button><button id="dots" aria-pressed="false">プロット</button></div></div>
 <svg id="chart" viewBox="0 0 720 350" role="img" aria-label="リング中心を基準にした軌道の比較グラフ"></svg>
-<div id="legend" class="legend"></div></section>
+<div id="legend" class="legend"></div><p id="estimates" class="plot-note" hidden>白抜きの点は前後の検出位置から補間した位置です。</p></section>
 <aside class="card shots"><div class="card-head"><div><h2>ショット一覧</h2><p id="shot-description">比較するショットを選択</p></div></div><div id="list"></div></aside>
 </div>
 <section id="editor" class="card editor" hidden>
@@ -30,9 +33,9 @@
 <div class="stage"><video id="video" playsinline muted preload="metadata"></video><svg id="overlay" aria-hidden="true"></svg></div>
 <div class="transport"><button id="play">再生</button><button id="prev">− 1コマ</button><button id="next">＋ 1コマ</button><label>刻み <select id="fps"><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="240">240 fps</option><option value="25">25 fps</option><option value="24">24 fps</option></select></label><span id="time"></span></div>
 <input id="seek" aria-label="動画の位置" type="range" min="0" max="0" step="0.001" value="0">
-<div class="edit-actions"><button id="rim">リング両端を設定</button><button id="ball" aria-pressed="true">ボールを記録</button><button id="undo">直前の記録を取り消す</button><label>結果 <select id="outcome"><option value="">未判定</option><option value="made">成功</option><option value="miss">失敗</option></select></label></div>
+<div class="edit-actions"><button id="rim">リング両端を設定</button><button id="auto" class="primary">ボールを自動追跡</button><button id="ball" aria-pressed="false">手動で修正</button><button id="undo">直前の記録を取り消す</button><label>結果 <select id="outcome"><option value="">未判定</option><option value="made">成功</option><option value="miss">失敗</option></select></label></div>
 </div></section>
-<section class="guide"><h2>使い方</h2><ol><li>真横から固定撮影した、1本に1ショットの動画を追加。</li><li>静止画でリングの左右の端を指定し、コマを送りながらボールの中心をタップ。</li><li>ゴールの成否を動画で確認して記録。チェックしたショットをグラフで比較。</li></ol></section>
+<section class="guide"><h2>使い方</h2><ol><li>真横から固定撮影した、1本に1ショットの動画を追加。</li><li>リングの左右の端を指定し、「ボールを自動追跡」を押すと0.02秒間隔でプロット。</li><li>ゴールの成否を動画で確認して記録。チェックしたショットをグラフで比較。</li></ol></section>
 </main>
 <footer>SHOT ARC <span>動画は端末内で処理されます</span></footer>
 </body>
