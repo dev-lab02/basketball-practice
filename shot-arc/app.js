@@ -1,0 +1,320 @@
+import { relativePoint, entryAngle } from './analysis.mjs';
+
+const $ = id => document.getElementById(id);
+const video = $('video');
+const palette = ['#285e48', '#b24c2d', '#526ba1', '#856028', '#7d4f8b'];
+const outcomeLabels = { made: '成功', miss: '失敗', '': '未判定' };
+let showingDemo = true;
+let mode = 'lines';
+let current;
+let objectUrl;
+let rimDraft = null;
+let history = [];
+let shots = [0, 1, 2].map((index) => ({
+  name: 'サンプル ' + (index + 1),
+  color: palette[index],
+  shown: true,
+  outcome: index === 1 ? 'miss' : 'made',
+  demo: Array.from({ length: 41 }, (_, i) => {
+    const x = -9 + i / 4;
+    const offset = x - [0, 0.6, -0.23][index];
+    return { x, y: -offset * ([0.95, 0.72, 1.15][index] + 0.145 * offset) };
+  }),
+}));
+
+function svg(tag, attributes, parent) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  parent.append(element);
+  return element;
+}
+
+const sorted = shot => [...shot.points.values()].sort((a, b) => a.time - b.time);
+const data = shot => shot.demo ?? (shot.rim.length === 2 ? sorted(shot).map(point => relativePoint(point, shot.rim)) : []);
+const angleText = angle => angle == null ? '—' : angle.toFixed(1) + '°';
+
+function renderChart(series) {
+  const chart = $('chart');
+  chart.replaceChildren();
+  const points = series.flatMap(({ points }) => points);
+  if (!points.length) {
+    svg('text', { x: 360, y: 175, 'text-anchor': 'middle', fill: '#626b60', 'font-size': 17 }, chart)
+      .textContent = 'リングの両端とボールの位置を記録すると、軌道が表示されます。';
+    return;
+  }
+  let left = -1, right = 1, bottom = -1, top = 1;
+  for (const point of points) {
+    left = Math.min(left, point.x);
+    right = Math.max(right, point.x);
+    bottom = Math.min(bottom, point.y);
+    top = Math.max(top, point.y);
+  }
+  left -= 0.5;
+  right += 0.5;
+  bottom -= 0.45;
+  top += 0.45;
+  const scale = Math.min(628 / (right - left), 270 / (top - bottom));
+  const xStart = 52 + (628 - (right - left) * scale) / 2;
+  const yStart = 22 + (270 - (top - bottom) * scale) / 2;
+  const x = value => xStart + (value - left) * scale;
+  const y = value => yStart + (top - value) * scale;
+  const label = (value, attrs) => {
+    svg('text', { fill: '#626b60', 'font-size': 13, ...attrs }, chart).textContent = value;
+  };
+  const line = (x1, y1, x2, y2, stroke, extra = {}) => svg('line', { x1, y1, x2, y2, stroke, ...extra }, chart);
+  const step = Math.max(1, Math.ceil(Math.max(right - left, (top - bottom) * 1.6) / 9));
+  for (let value = Math.ceil(left / step) * step; value <= right; value += step) {
+    line(x(value), y(top), x(value), y(bottom), '#e3e7de');
+    label(value, { x: x(value), y: y(bottom) + 19, 'text-anchor': 'middle' });
+  }
+  for (let value = Math.ceil(bottom / step) * step; value <= top; value += step) {
+    line(x(left), y(value), x(right), y(value), value === 0 ? '#aab5a8' : '#e3e7de');
+    label(value, { x: x(left) - 8, y: y(value) + 4, 'text-anchor': 'end' });
+  }
+  label('リング幅を 1 とした相対距離', { x: 366, y: 334, 'text-anchor': 'middle' });
+  for (const { shot, points } of series) {
+    if (mode === 'lines' && points.length > 1) {
+      svg('polyline', {
+        points: points.map(point => x(point.x) + ',' + y(point.y)).join(' '),
+        fill: 'none', stroke: shot.color, 'stroke-width': 2.6, 'stroke-linejoin': 'round',
+        'stroke-dasharray': shot.outcome === 'miss' ? '7 4' : 'none',
+      }, chart);
+    } else {
+      for (const point of points) svg('circle', { cx: x(point.x), cy: y(point.y), r: 3, fill: shot.color }, chart);
+    }
+  }
+  line(x(-0.5), y(0), x(0.5), y(0), '#413628', { 'stroke-width': 4, 'stroke-linecap': 'round' });
+  label('リング', { x: x(0), y: y(0) + 18, 'text-anchor': 'middle' });
+}
+
+function render() {
+  const all = shots.map(shot => {
+    const points = data(shot);
+    return { shot, points, angle: entryAngle(points) };
+  });
+  const active = all.filter(({ shot }) => shot.shown);
+  const judged = active.filter(({ shot }) => shot.outcome);
+  const made = judged.filter(({ shot }) => shot.outcome === 'made').length;
+  const angles = active.map(({ angle }) => angle).filter(angle => angle != null);
+  $('total').textContent = active.length;
+  $('rate').textContent = judged.length ? Math.round(100 * made / judged.length) + '%' : '—';
+  $('results').textContent = '成功 ' + made + ' / 判定済 ' + judged.length;
+  $('average').textContent = angleText(angles.length ? angles.reduce((sum, angle) => sum + angle, 0) / angles.length : null);
+  $('angle-count').textContent = '算出 ' + angles.length + ' 本';
+  $('shot-description').textContent = showingDemo ? 'サンプルデータを表示中' : 'チェックしたショットを比較';
+  renderChart(active);
+  $('legend').replaceChildren(...active.map(({ shot }) => {
+    const item = document.createElement('span');
+    const key = document.createElement('span');
+    key.className = 'key';
+    key.style.background = shot.color;
+    item.append(key, shot.name);
+    return item;
+  }));
+  const focusedShot = document.activeElement?.dataset.shot;
+  const focusedControl = document.activeElement?.tagName;
+  const list = $('list');
+  list.replaceChildren();
+  for (const [index, { shot, angle }] of all.entries()) {
+    const row = document.createElement('div');
+    row.className = 'shot';
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.checked = shot.shown;
+    toggle.dataset.shot = index;
+    toggle.setAttribute('aria-label', shot.name + 'を比較');
+    toggle.onchange = () => { shot.shown = toggle.checked; render(); };
+    const info = document.createElement('div');
+    const name = document.createElement('b');
+    name.textContent = shot.name;
+    const details = document.createElement('span');
+    details.className = 'detail';
+    const outcome = document.createElement('span');
+    outcome.className = 'badge ' + shot.outcome;
+    outcome.textContent = outcomeLabels[shot.outcome];
+    details.append(outcome, ' ・ ' + angleText(angle));
+    info.append(name, details);
+    row.append(toggle, info);
+    if (shot.file) {
+      const edit = document.createElement('button');
+      edit.dataset.shot = index;
+      edit.textContent = '編集';
+      edit.setAttribute('aria-label', shot.name + 'を編集');
+      edit.onclick = () => openShot(shot);
+      row.append(edit);
+    }
+    list.append(row);
+  }
+  if (focusedShot != null && ['INPUT', 'BUTTON'].includes(focusedControl)) {
+    list.querySelector(focusedControl + '[data-shot="' + focusedShot + '"]')?.focus({ preventScroll: true });
+  }
+}
+
+for (const value of ['lines', 'dots']) {
+  $(value).onclick = () => {
+    mode = value;
+    $('lines').setAttribute('aria-pressed', value === 'lines');
+    $('dots').setAttribute('aria-pressed', value === 'dots');
+    render();
+  };
+}
+
+$('files').onchange = event => {
+  const files = [...event.target.files];
+  if (!files.length) return;
+  if (showingDemo) {
+    shots = [];
+    showingDemo = false;
+  }
+  const added = files.map((file, index) => ({
+    file, name: file.name, color: palette[(shots.length + index) % palette.length],
+    shown: true, outcome: '', rim: [], points: new Map(), fps: 30, time: 0, history: [],
+  }));
+  shots.push(...added);
+  event.target.value = '';
+  render();
+  openShot(added[0]);
+};
+
+function releaseVideo() {
+  if (current) current.time = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = undefined;
+}
+
+function openShot(shot) {
+  releaseVideo();
+  current = shot;
+  history = shot.history;
+  rimDraft = null;
+  $('editor').hidden = false;
+  $('edit-title').textContent = shot.name;
+  $('outcome').value = shot.outcome;
+  $('fps').value = shot.fps;
+  $('notice').hidden = true;
+  objectUrl = URL.createObjectURL(shot.file);
+  video.src = objectUrl;
+  updateEditor();
+  $('editor').scrollIntoView({ block: 'start' });
+}
+
+$('close').onclick = () => {
+  releaseVideo();
+  current = undefined;
+  $('editor').hidden = true;
+};
+function refresh() { updateEditor(); render(); }
+
+function updateEditor() {
+  if (!current) return;
+  const ready = video.readyState >= 2 && !video.seeking;
+  const paused = video.paused;
+  $('edit-status').textContent = video.error ? 'この動画は再生できません。H.264 の MP4 動画をお試しください。'
+    : !ready ? '動画を読み込み中…'
+      : rimDraft ? (rimDraft.length ? 'リングの反対側の端をタップ' : 'リングの片側の端をタップ')
+        : 'ボールの中心をタップ ・ ' + current.points.size + ' 点を記録済み';
+  $('play').textContent = paused ? '再生' : '一時停止';
+  for (const id of ['play', 'prev', 'next', 'rim', 'ball', 'seek']) $(id).disabled = !ready && id !== 'seek' || !Number.isFinite(video.duration);
+  $('undo').disabled = history.length === 0 && !rimDraft?.length;
+  $('ball').setAttribute('aria-pressed', rimDraft === null);
+  $('rim').setAttribute('aria-pressed', rimDraft !== null);
+  if (Number.isFinite(video.duration)) {
+    $('seek').max = video.duration;
+    $('seek').value = video.currentTime;
+  }
+  $('time').textContent = video.currentTime.toFixed(3) + ' 秒';
+  const overlay = $('overlay');
+  overlay.replaceChildren();
+  if (!video.videoWidth || !paused) return;
+  overlay.setAttribute('viewBox', '0 0 ' + video.videoWidth + ' ' + video.videoHeight);
+  const radius = video.videoWidth / 160;
+  const rim = rimDraft?.length ? rimDraft : current.rim;
+  if (rim.length === 2) {
+    svg('line', { x1: rim[0].x, y1: rim[0].y, x2: rim[1].x, y2: rim[1].y, stroke: '#ffe488', 'stroke-width': radius / 2 }, overlay);
+  }
+  for (const point of rim) svg('circle', { cx: point.x, cy: point.y, r: radius, fill: '#ffe488' }, overlay);
+  const frame = Math.round(video.currentTime * 1000);
+  for (const point of current.points.values()) {
+    if (point.time > frame + 1) continue;
+    const active = Math.abs(point.time - frame) <= 1;
+    svg('circle', { cx: point.x, cy: point.y, r: active ? radius * 1.5 : radius / 2, fill: active ? '#a8ffbf' : '#fff', stroke: '#253f2d', 'stroke-width': radius / 4 }, overlay);
+  }
+}
+
+video.onloadedmetadata = () => {
+  if (current?.time) video.currentTime = Math.min(current.time, video.duration);
+  updateEditor();
+};
+for (const name of ['loadeddata', 'seeking', 'seeked', 'timeupdate', 'play', 'pause', 'ended', 'error']) video.addEventListener(name, updateEditor);
+$('play').onclick = async () => {
+  if (!video.paused) video.pause();
+  else {
+    try { await video.play(); }
+    catch {
+      $('notice').textContent = '動画を再生できませんでした。';
+      $('notice').hidden = false;
+    }
+  }
+};
+$('seek').oninput = () => { video.pause(); video.currentTime = Number($('seek').value); };
+function step(direction) {
+  video.pause();
+  const fps = current.fps;
+  const next = (Math.round(video.currentTime * fps) + direction) / fps;
+  video.currentTime = Math.min(Math.max(0, video.duration - 0.001), Math.max(0, next));
+}
+$('prev').onclick = () => step(-1);
+$('next').onclick = () => step(1);
+$('fps').onchange = () => { current.fps = Number($('fps').value); };
+$('outcome').onchange = () => { current.outcome = $('outcome').value; render(); };
+$('rim').onclick = () => { video.pause(); rimDraft = []; updateEditor(); };
+$('ball').onclick = () => { video.pause(); rimDraft = null; updateEditor(); };
+$('undo').onclick = () => {
+  if (rimDraft?.length) rimDraft.pop();
+  else history.pop()?.();
+  refresh();
+};
+
+$('overlay').onclick = event => {
+  if (!current || video.readyState < 2 || video.seeking || !video.paused) return;
+  const overlay = $('overlay');
+  const matrix = overlay.getScreenCTM();
+  if (!matrix) return;
+  const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  if (x < 0 || x > video.videoWidth || y < 0 || y > video.videoHeight) return;
+  const shot = current;
+  if (rimDraft) {
+    const first = rimDraft[0];
+    if (first && Math.abs(x - first.x) < 5) {
+      $('edit-status').textContent = 'リングの左右で離れた2点を指定してください。';
+      return;
+    }
+    rimDraft.push({ x, y });
+    if (rimDraft.length === 2) {
+      const previous = shot.rim;
+      history.push(() => { shot.rim = previous; });
+      shot.rim = rimDraft;
+      rimDraft = null;
+    }
+  } else {
+    const time = Math.round(video.currentTime * 1000);
+    const previous = shot.points.get(time);
+    history.push(() => {
+      if (previous) shot.points.set(time, previous);
+      else shot.points.delete(time);
+    });
+    shot.points.set(time, { x, y, time });
+  }
+  refresh();
+};
+
+render();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => { $('offline').textContent = 'オフライン利用可'; })
+    .catch(() => { $('offline').textContent = 'オフライン準備に失敗'; });
+} else $('offline').textContent = 'オフライン保存に HTTPS が必要';
